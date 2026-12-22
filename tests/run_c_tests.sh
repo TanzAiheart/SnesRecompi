@@ -366,6 +366,7 @@ echo "=== DMA / HDMA ==="
     "$ROOT/tests/dma/hdma_test.c" \
     "$ROOT/runner/src/snes/dma.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     -o "$OUT/hdma_test"
 "$OUT/hdma_test"
 
@@ -379,6 +380,7 @@ echo "=== DMA / HDMA ==="
     "$ROOT/runner/src/snes/dma.c" \
     "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -o "$OUT/hdma_timing_test"
 "$OUT/hdma_timing_test"
 
@@ -389,6 +391,7 @@ echo "=== live HDMA CPU stalls and mid-field channel/table changes ==="
     "$ROOT/tests/dma/hdma_cpu_stall_test.c" \
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -o "$OUT/hdma_cpu_stall_test"
 "$OUT/hdma_cpu_stall_test"
 
@@ -399,6 +402,7 @@ echo "=== multiply/divide latency at the access clock ==="
     "$ROOT/tests/dma/muldiv_latency_test.c" \
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -o "$OUT/muldiv_latency_test"
 "$OUT/muldiv_latency_test"
 echo "=== general DMA halt from the write's bus cycles (fast/slow ROM, one-byte next, word store) ==="
@@ -408,6 +412,7 @@ echo "=== general DMA halt from the write's bus cycles (fast/slow ROM, one-byte 
     "$ROOT/tests/dma/dma_edge_test.c" \
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -o "$OUT/dma_edge_test"
 "$OUT/dma_edge_test"
 echo "=== \$4212 open bus and beam events ==="
@@ -417,6 +422,7 @@ echo "=== \$4212 open bus and beam events ==="
     "$ROOT/tests/dma/beam_events_test.c" \
     "$ROOT/runner/src/snes/snes.c" "$ROOT/runner/src/snes/dma.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -lm -o "$OUT/beam_events_test"
 for mode in on off default; do "$OUT/beam_events_test" "$mode"; done
 
@@ -427,6 +433,7 @@ echo "=== timed DMA beam per byte across a refresh point ==="
     "$ROOT/tests/dma/dma_beam_refresh_test.c" \
     "$ROOT/runner/src/snes/snes.c" "$ROOT/runner/src/snes/dma.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -lm -o "$OUT/dma_beam_refresh_test"
 SNESRECOMP_DMA_BEAM=1 "$OUT/dma_beam_refresh_test" on
 SNESRECOMP_DMA_BEAM=0 "$OUT/dma_beam_refresh_test" off
@@ -438,6 +445,7 @@ echo "=== \$4212 at the access, the automatic joypad read's decision, refresh po
     "$ROOT/tests/dma/hvbjoy_refresh_test.c" \
     "$ROOT/runner/src/snes/snes.c" "$ROOT/runner/src/snes/dma.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -lm -o "$OUT/hvbjoy_refresh_test"
 "$OUT/hvbjoy_refresh_test"
 
@@ -450,6 +458,7 @@ for t in irq_approach_test irq_halt_test interrupt_entry_test exact_rules_test \
     "$ROOT/tests/frame_driver/$t.c" \
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -lm -o "$OUT/$t"
 "$OUT/$t"
 done
@@ -460,6 +469,7 @@ echo "=== H/V IRQ match clock against the bsnes irqPoll reference ==="
     "$ROOT/tests/dma/irq_match_test.c" \
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -o "$OUT/irq_match_test"
 "$OUT/irq_match_test"
 echo "=== WAI wake clock (6-clock idle grid, IRQ and NMI phases) ==="
@@ -468,6 +478,7 @@ echo "=== WAI wake clock (6-clock idle grid, IRQ and NMI phases) ==="
     "$ROOT/tests/frame_driver/wai_wake_test.c" \
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -lm -o "$OUT/wai_wake_test"
 "$OUT/wai_wake_test" exact
 "$OUT/wai_wake_test" plain
@@ -489,6 +500,7 @@ echo "=== last bus cycle of an instruction (widths, straddles, branches, stack) 
     "$ROOT/tests/dma/last_cycle_test.c" "$ROOT/runner/src/snes/last_cycle.c" \
     "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/snes.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -o "$OUT/last_cycle_test"
 "$OUT/last_cycle_test"
 
@@ -734,6 +746,7 @@ echo "=== LoROM Game Pak RAM read/write symmetry ==="
     -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" -I "$ROOT/tests/cart" \
     "$ROOT/tests/cart/cart_lorom_sram_test.c" \
     "$ROOT/runner/src/snes/cart.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -o "$OUT/cart_lorom_sram_test"
 "$OUT/cart_lorom_sram_test"
 
@@ -749,6 +762,16 @@ echo "=== when the battery save is written ==="
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 -I "$ROOT/runner/src" \
     "$ROOT/tests/sram/sram_watch_test.c" -o "$OUT/sram_watch_test"
 "$OUT/sram_watch_test"
+echo "=== SPC7110 board and RTC-4513 ==="
+"$CC" -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 \
+    -ffunction-sections -fdata-sections \
+    -I "$ROOT/runner/src" -I "$ROOT/runner/src/snes" -I "$ROOT/tests/cart" \
+    "$ROOT/tests/spc7110/spc7110_test.c" \
+    "$ROOT/runner/src/snes/snes_other.c" \
+    "$ROOT/runner/src/snes/cart.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
+    $GC_SECTIONS_LINKER -o "$OUT/spc7110_test"
+"$OUT/spc7110_test"
 
 echo "=== unmapped cartridge reads return open bus ==="
 "$CC" -std=c11 -Wall -Wextra -Wno-unused-parameter -O1 \
@@ -758,6 +781,7 @@ echo "=== unmapped cartridge reads return open bus ==="
     "$ROOT/runner/src/snes/snes_other.c" \
     "$ROOT/runner/src/cpu_state.c" \
     "$ROOT/runner/src/snes/cart.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     $GC_SECTIONS_LINKER -o "$OUT/cart_unmapped_read_test"
 "$OUT/cart_unmapped_read_test"
 
@@ -768,6 +792,7 @@ echo "=== runtime dispatch ==="
     "$ROOT/runner/src/cpu_state.c" \
     "$ROOT/runner/src/snes/cart.c" \
     "$ROOT/runner/src/snes/sdd1.c" \
+    "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
     "$ROOT/runner/src/snes/cx4.c" \
     "$ROOT/runner/src/snes/dsp1.c" \
     "$ROOT/runner/src/snes/dsp1_hle.c" \
@@ -1395,6 +1420,7 @@ if pkg-config --exists sdl2 2>/dev/null; then
     "$CC" $RTL_UNIT_FLAGS "$RTL_AUDIO_CORE" -I "$ROOT/runner/src/snes" -I "$ROOT/tests/dma" \
         "$ROOT/tests/sa1/sa1_access_refresh_test.c" \
         "$ROOT/runner/src/snes/snes.c" "$ROOT/runner/src/snes/dma.c" "$ROOT/runner/src/snes/sdd1.c" \
+        "$ROOT/runner/src/snes/spc7110.c" "$ROOT/runner/src/snes/rtc4513.c" \
         "$ROOT/runner/src/snes/dsp.c" "$ROOT/runner/src/snes/dsp_clock.c" "$ROOT/runner/src/audio_trace.c" \
         -Wl,--gc-sections -lm -o "$OUT/sa1_access_refresh_test"
     "$OUT/sa1_access_refresh_test"
