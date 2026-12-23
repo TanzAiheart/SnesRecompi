@@ -2837,6 +2837,9 @@ void interp_bridge_set_master_deadline(uint64_t master_clock) {
 void interp_bridge_set_event_deadline(uint64_t master_clock) {
     s_lle_event_deadline = master_clock;
 }
+int interp_bridge_master_deadline_armed(void) {
+    return s_lle_master_deadline != 0;
+}
 void interp_bridge_set_irq_deadline(uint64_t (*next_latch)(void)) {
     s_irq_next_latch = next_latch;
     s_aot_boundary_marked = 0;
