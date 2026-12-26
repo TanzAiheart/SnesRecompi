@@ -12,7 +12,7 @@ DESKTOP = ROOT / 'runner/src/desktop'
 
 
 def _function(source, name):
-    match = re.search(r'(?m)^(?:static )?(?:void|int) ' + name + r'\([^;]*?\)\s*\{', source)
+    match = re.search(r'(?m)^(?:static )?(?:void |int |SnesReportJob \*)' + name + r'\([^;]*?\)\s*\{', source)
     assert match, name
     depth, end = 1, match.end()
     while depth:

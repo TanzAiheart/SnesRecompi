@@ -33,11 +33,12 @@ static char *ReportLogText(const char *d) { (void)d; return NULL; }
 static void host_report_breadcrumb(const char *f, ...) { (void)f; }
 void snes_report_make_dir(const char *d) { (void)d; }
 static char dir[2000], ini[2000];
-int snes_report_write(const SnesReportRequest *q, char *out, size_t cap) {
+SnesReportJob *snes_report_capture(const SnesReportRequest *q) {
   snprintf(dir, sizeof dir, "%s", q->dir);
   snprintf(ini, sizeof ini, "%s", q->settings_path ? q->settings_path : "(none)");
-  snprintf(out, cap, "x"); return 1;
+  return (SnesReportJob *)dir;
 }
+int snes_report_finish(SnesReportJob *job, char *out, size_t cap) { snprintf(out, cap, "x"); return job != NULL; }
 '''
 MAIN = r'''
 int main(int argc, char **argv) {
@@ -65,7 +66,7 @@ def test_a_report_without_data_dir_or_config(tmp_path):
     path_fn = source[source.index('const char *snesrecomp_desktop_config_path(void) {'):]
     path_fn = path_fn[:path_fn.index('\n}') + 3]
     c = tmp_path / 'r.c'
-    c.write_text(STUBS + path_fn + _function(source, 'ReportSave') + MAIN, encoding='utf-8')
+    c.write_text(STUBS + path_fn + _function(source, 'ReportCapture') + _function(source, 'ReportSave') + MAIN, encoding='utf-8')
     exe = tmp_path / 'r.exe'
     subprocess.run([_cc(), '-std=gnu11', f'-I{ROOT / "runner/src"}', str(c), '-o', str(exe)], check=True)
     want = (tmp_path.resolve() / 'reports').as_posix()

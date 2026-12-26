@@ -26,6 +26,9 @@ typedef struct SnesReportPanelHost {
 
 /* Registers the panel and returns its id (snes_overlay_panel_open), or -1. */
 int snes_report_panel_register(const SnesReportPanelHost *host);
+/* The next opening asks for a line under this title instead: `save` gets it
+ * and the panel closes. `title` must stay valid while it is open. */
+void snes_report_panel_ask(const char *title, int (*save)(const char *note, char *path, size_t cap));
 /* The note so far (tests). */
 const char *snes_report_panel_note(void);
 

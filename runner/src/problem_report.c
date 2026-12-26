@@ -29,6 +29,7 @@ typedef struct Segment {
     uint8_t *state;
     size_t size, cap;
     int frames;
+    uint32_t hash[SNES_REPORT_SEGMENT / SNES_REPORT_HASH];
     uint16_t pads[SNES_REPORT_SEGMENT][SNES_REPORT_SEATS];
 } Segment;
 
@@ -37,7 +38,7 @@ static struct {
     ClipFrame clip[kClipFrames];
     int head, count, limit, w, h;
     unsigned tick;
-    Segment seg[2];              /* [0] older, [1] running */
+    Segment seg[SNES_REPORT_SEGMENTS];   /* oldest first, the last one is running */
     int segments;
     uint64_t generation;
     int no_states;               /* this machine cannot be saved right now */
@@ -53,7 +54,7 @@ void snes_report_enable(int on) {
     on = on != 0;
     if (on == s.on) return;
     clip_free();
-    for (int i = 0; i < 2; i++) free(s.seg[i].state);
+    for (int i = 0; i < SNES_REPORT_SEGMENTS; i++) free(s.seg[i].state);
     memset(&s, 0, sizeof s);
     s.on = on;
 }
@@ -87,10 +88,12 @@ void snes_report_note_input(const uint16_t pads[SNES_REPORT_SEATS]) {
     }
     if (s.no_states > 0) { s.no_states--; return; }
     if (!s.segments || s.seg[s.segments - 1].frames == SNES_REPORT_SEGMENT) {
-        if (s.segments == 2) {
-            const Segment old = s.seg[0];
-            s.seg[0] = s.seg[1];
-            s.seg[1] = old;
+        if (s.segments == SNES_REPORT_SEGMENTS) {
+            uint8_t *const state = s.seg[0].state;   /* used again */
+            const size_t cap = s.seg[0].cap;
+            memmove(s.seg, s.seg + 1, sizeof s.seg - sizeof s.seg[0]);
+            s.seg[SNES_REPORT_SEGMENTS - 1].state = state;
+            s.seg[SNES_REPORT_SEGMENTS - 1].cap = cap;
         } else {
             s.segments++;
         }
@@ -101,6 +104,8 @@ void snes_report_note_input(const uint16_t pads[SNES_REPORT_SEATS]) {
         }
     }
     Segment *g = &s.seg[s.segments - 1];
+    if (g->frames % SNES_REPORT_HASH == 0)
+        g->hash[g->frames / SNES_REPORT_HASH] = crc32_compute(g_ram, 0x20000);
     uint16_t *to = g->pads[g->frames++];
     /* Opposite directions cancel, as RtlRunFrame does to live input: a
      * replayed script is taken as it is. */
@@ -544,10 +549,11 @@ int snes_report_add_text(SnesReport *r, const char *name, const char *text) {
     return ok;
 }
 
+typedef struct Picture { uint32_t *px; int w, h; } Picture;
 static void row_xrgb(const void *ud, int y, uint8_t *o) {
-    const SnesReportRequest *q = ud;
-    const uint32_t *p = q->picture + (size_t)y * q->picture_w;
-    for (int x = 0; x < q->picture_w; x++, o += 3) {
+    const Picture *q = ud;
+    const uint32_t *p = q->px + (size_t)y * q->w;
+    for (int x = 0; x < q->w; x++, o += 3) {
         o[0] = (uint8_t)(p[x] >> 16); o[1] = (uint8_t)(p[x] >> 8); o[2] = (uint8_t)p[x];
     }
 }
@@ -592,6 +598,15 @@ static void add_inputs(SnesReport *r) {
             }
         }
     if (b.bad) r->bad = 1; else zip_add(r, "inputs.txt", b.p, b.n, 1);
+    b.n = 0;
+    put_str(&b, "# CRC32 of work RAM after a frame counted from before.sav (SNESRECOMP_STATE_TRACE writes the same)\n");
+    frame = 0;
+    for (int g = 0; g < s.segments; frame += (unsigned)s.seg[g++].frames)
+        for (int i = g ? 0 : 1; i * SNES_REPORT_HASH < s.seg[g].frames; i++) {
+            snprintf(t, sizeof t, "%u %08x\n", frame + (unsigned)i * SNES_REPORT_HASH, s.seg[g].hash[i]);
+            put_str(&b, t);
+        }
+    if (b.bad) r->bad = 1; else zip_add(r, "hashes.txt", b.p, b.n, 1);
     free(b.p);
 }
 
@@ -661,40 +676,77 @@ static void prune(const char *dir) {
 
 void snes_report_make_dir(const char *dir) { (void)report_mkdir(dir); }
 
-int snes_report_write(const SnesReportRequest *q, char *out, size_t cap) {
-    if (!q || !q->dir || !out || !cap) return 0;
-    *out = 0;
+struct SnesReportJob {
+    SnesReport r;
+    char path[1200], part[1210], dir[1100];
+    int is_report;
+    Picture picture;
+    uint8_t *state, *before;
+    size_t state_size, before_size;
+    ClipFrame clip[kClipFrames];
+    int clips;
+};
+
+static void *copy_of(const void *p, size_t n) {
+    void *c = p && n ? malloc(n) : NULL;
+    if (c) memcpy(c, p, n);
+    return c;
+}
+
+SnesReportJob *snes_report_capture(const SnesReportRequest *q) {
+    if (!q || !q->dir) return NULL;
     const char *game = q->game && *q->game ? q->game : "SNES game";
     const char *version = q->version && *q->version ? q->version : "dev";
     const char *system = q->system ? q->system : "unknown";
     const char *note = q->note ? q->note : "";
-    char slug[40], stamp[24], when[32], path[1200], part[1210];
+    char slug[40], stamp[24], when[32];
     size_t n = 0;
     for (const char *c = game; *c && n + 1 < sizeof slug; c++)
         if (isalnum((unsigned char)*c)) slug[n++] = *c;
     slug[n] = 0;
     const time_t now = time(NULL);
     const struct tm *tm = localtime(&now);
-    if (!tm) return 0;
+    if (!tm) return NULL;
     strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", tm);
     strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", tm);
-    if (snprintf(path, sizeof path, "%s/report-%s-%s.zip", q->dir, n ? slug : "game", stamp) >= (int)sizeof path)
-        return 0;
-    snprintf(part, sizeof part, "%s.part", path);
+    SnesReportJob *job = calloc(1, sizeof *job);
+    if (!job) return NULL;
+    SnesReport *r = &job->r;
+    job->is_report = !q->name;
+    const int len = q->name ? snprintf(job->path, sizeof job->path, "%s/%s.zip", q->dir, q->name)
+        : snprintf(job->path, sizeof job->path, "%s/report-%s-%s.zip", q->dir, n ? slug : "game", stamp);
+    if (len >= (int)sizeof job->path || snprintf(job->dir, sizeof job->dir, "%s", q->dir) >= (int)sizeof job->dir) {
+        free(job);
+        return NULL;
+    }
+    snprintf(job->part, sizeof job->part, "%s.part", job->path);
+    snes_report_make_dir(q->dir);
+    r->f = fopen(job->part, "wb");
+    if (!r->f) { free(job); return NULL; }
+    r->time = (uint16_t)(tm->tm_hour << 11 | tm->tm_min << 5 | tm->tm_sec / 2);
+    r->date = (uint16_t)((tm->tm_year - 80) << 9 | (tm->tm_mon + 1) << 5 | tm->tm_mday);
 
     const size_t need = RtlSaveSnapshotFileBytes(NULL, 0);
-    uint8_t *state = need ? malloc(need) : NULL;
-    const size_t state_size = state ? RtlSaveSnapshotFileBytes(state, need) : 0;
-
-    snes_report_make_dir(q->dir);
-    SnesReport r = {0};
-    r.f = fopen(part, "wb");
-    if (!r.f) { free(state); return 0; }
-    r.time = (uint16_t)(tm->tm_hour << 11 | tm->tm_min << 5 | tm->tm_sec / 2);
-    r.date = (uint16_t)((tm->tm_year - 80) << 9 | (tm->tm_mon + 1) << 5 | tm->tm_mday);
-
+    job->state = need ? malloc(need) : NULL;
+    job->state_size = job->state ? RtlSaveSnapshotFileBytes(job->state, need) : 0;
     int before = 0;
     for (int g = 0; g < s.segments; g++) before += s.seg[g].frames;
+    if (before) {
+        job->before_size = s.seg[0].size;
+        job->before = copy_of(s.seg[0].state, s.seg[0].size);
+        if (!job->before) r->bad = 1;
+    }
+    if (q->picture && q->picture_w > 0 && q->picture_h > 0) {
+        const size_t size = (size_t)q->picture_w * q->picture_h * 4;
+        job->picture = (Picture){copy_of(q->picture, size), q->picture_w, q->picture_h};
+        if (!job->picture.px) r->bad = 1;
+    }
+    for (int i = 0; i < s.count; i++) {
+        ClipFrame *to = &job->clip[job->clips];
+        *to = s.clip[(s.head - s.count + i + s.limit) % s.limit];
+        to->px = copy_of(to->px, (size_t)to->w * to->h * 2);
+        if (to->px) job->clips++;        /* no room: a shorter clip */
+    }
 
     Buf t = {0}, j = {0};
     char num[320];
@@ -706,50 +758,66 @@ int snes_report_write(const SnesReportRequest *q, char *out, size_t cap) {
     put_str(&t, "\nTo see it: python tools/open_report.py <this zip> --game <the game's program>\n"
                 "(the snesrecomp toolkit, docs/PROBLEM_REPORTS.md). It holds game memory but no\n"
                 "ROM: send it to the author, do not post it in public.\n");
-    zip_add(&r, "report.txt", t.p, t.n, 1);
+    zip_add(r, "report.txt", t.p, t.n, 1);
 
     put_str(&j, "{\n");
     put_json(&j, "game", game); put_json(&j, "version", version);
     put_json(&j, "system", system); put_json(&j, "time", when); put_json(&j, "note", note);
     snprintf(num, sizeof num, "  \"frame\": %u,\n  \"wram_crc32\": \"%08x\",\n  \"state\": %s,\n"
              "  \"before_frames\": %d,\n  \"clip_frames\": %d,\n  \"clip_step\": %d,\n  \"format\": 1\n}\n",
-             q->frame, crc32_compute(g_ram, 0x20000), state_size ? "true" : "false", before, s.count, kClipStep);
+             q->frame, crc32_compute(g_ram, 0x20000), job->state_size ? "true" : "false", before, job->clips, kClipStep);
     put_str(&j, num);
-    zip_add(&r, "report.json", j.p, j.n, 1);
-    if (t.bad || j.bad) r.bad = 1;
+    zip_add(r, "report.json", j.p, j.n, 1);
+    if (t.bad || j.bad) r->bad = 1;
     free(t.p); free(j.p);
 
-    if (q->picture && q->picture_w > 0 && q->picture_h > 0)
-        add_png(&r, "picture.png", q->picture_w, q->picture_h, row_xrgb, q);
-    else if (s.count) {
-        const ClipFrame *f = &s.clip[(s.head - 1 + s.limit) % s.limit];
-        add_png(&r, "picture.png", f->w, f->h, row_565, f);
-    }
-    if (state_size) zip_add(&r, "state.sav", state, state_size, 1);
-    free(state);
-    if (before) {
-        zip_add(&r, "before.sav", s.seg[0].state, s.seg[0].size, 1);
-        add_inputs(&r);
-    }
-    for (int i = 0; i < s.count && !r.bad; i++) {
-        const ClipFrame *f = &s.clip[(s.head - s.count + i + s.limit) % s.limit];
-        char leaf[32];
-        snprintf(leaf, sizeof leaf, "clip/f%03d.png", i);
-        add_png(&r, leaf, f->w, f->h, row_565, f);
-    }
+    if (before) add_inputs(r);
     char *ini = read_text(q->settings_path), *clean = ini ? snes_report_clean_settings(ini) : NULL;
-    if (clean) zip_add(&r, "settings.txt", clean, strlen(clean), 1);
+    if (clean) zip_add(r, "settings.txt", clean, strlen(clean), 1);
     free(ini); free(clean);
     clean = q->log_text ? snes_report_clean_text(q->log_text) : NULL;
-    if (clean) zip_add(&r, "log.txt", clean, strlen(clean), 1);
+    if (clean) zip_add(r, "log.txt", clean, strlen(clean), 1);
     free(clean);
-    if (q->extra) q->extra(&r);
-    zip_end(&r);
-    if (fclose(r.f)) r.bad = 1;
-    if (r.bad) { remove(part); return 0; }
-    remove(path);
-    if (rename(part, path)) { remove(part); return 0; }
-    prune(q->dir);
-    snprintf(out, cap, "%s", path);
-    return 1;
+    if (q->extra) q->extra(r);
+    return job;
+}
+
+int snes_report_finish(SnesReportJob *job, char *out, size_t cap) {
+    if (out && cap) *out = 0;
+    if (!job) return 0;
+    SnesReport *r = &job->r;
+    if (job->picture.px)
+        add_png(r, "picture.png", job->picture.w, job->picture.h, row_xrgb, &job->picture);
+    else if (job->clips) {
+        const ClipFrame *f = &job->clip[job->clips - 1];
+        add_png(r, "picture.png", f->w, f->h, row_565, f);
+    }
+    if (job->state_size) zip_add(r, "state.sav", job->state, job->state_size, 1);
+    if (job->before) zip_add(r, "before.sav", job->before, job->before_size, 1);
+    for (int i = 0; i < job->clips; i++) {
+        const ClipFrame *f = &job->clip[i];
+        char leaf[32];
+        snprintf(leaf, sizeof leaf, "clip/f%03d.png", i);
+        if (!r->bad) add_png(r, leaf, f->w, f->h, row_565, f);
+        free(f->px);
+    }
+    zip_end(r);
+    if (fclose(r->f)) r->bad = 1;
+    int ok = !r->bad;
+    if (ok) {
+        remove(job->path);
+        ok = !rename(job->part, job->path);
+    }
+    if (!ok) remove(job->part);
+    else {
+        if (job->is_report) prune(job->dir);
+        if (out && cap) snprintf(out, cap, "%s", job->path);
+    }
+    free(job->picture.px); free(job->state); free(job->before); free(job);
+    return ok;
+}
+
+int snes_report_write(const SnesReportRequest *q, char *out, size_t cap) {
+    if (!out || !cap) return 0;
+    return snes_report_finish(snes_report_capture(q), out, cap);
 }

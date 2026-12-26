@@ -9,7 +9,8 @@ enum {
     LUA_HOST_NONE = 0,
     LUA_HOST_SAVE_SLOT, LUA_HOST_LOAD_SLOT,   /* slot */
     LUA_HOST_SAVE_PATH, LUA_HOST_LOAD_PATH,   /* path */
-    LUA_HOST_RESET, LUA_HOST_EXIT
+    LUA_HOST_RESET, LUA_HOST_EXIT,
+    LUA_HOST_MARK                             /* path: the note */
 };
 #if SNESRECOMP_ENABLE_LUA
 typedef int (*LuaBridgeGameCommand)(const char *name, const char *args, char *result, size_t capacity);
@@ -25,6 +26,8 @@ void lua_bridge_frame_end(void);
 void lua_bridge_shutdown(void);
 int lua_bridge_take_host_request(int *slot, char *path, size_t capacity);
 void lua_bridge_host_request_failed(const char *message);
+/* 1 when a script wrote work RAM or the cartridge since the last call. */
+int lua_bridge_take_writes(void);
 #else
 static inline int lua_bridge_init(uint8_t *r, uint32_t s, uint8_t *rom, uint32_t rs, int p) { (void)r; (void)s; (void)rom; (void)rs; (void)p; return 0; }
 static inline void lua_bridge_poll(void) {}
@@ -34,5 +37,6 @@ static inline void lua_bridge_frame_end(void) {}
 static inline void lua_bridge_shutdown(void) {}
 static inline int lua_bridge_take_host_request(int *s, char *p, size_t c) { (void)s; (void)p; (void)c; return 0; }
 static inline void lua_bridge_host_request_failed(const char *m) { (void)m; }
+static inline int lua_bridge_take_writes(void) { return 0; }
 #endif
 #endif

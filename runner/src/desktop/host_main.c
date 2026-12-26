@@ -3764,6 +3764,7 @@ static uint32 OverlayFilterGuestInput(uint32 inputs) {
  * in the guest afterwards; and every controller event is handled exactly as
  * the main loop handles it. */
 static void PadPollerLatch(void);
+static bool MarkKey(const SDL_Event *event);
 /* A panel is taking typed text (SnesOverlayPanel.handle_text). */
 static void (*g_panel_text)(const char *utf8);
 /* `mouse`: a title panel's mouse handler (motion, buttons, wheel); NULL
@@ -3781,6 +3782,7 @@ static void PumpOverlayEventsEx(bool *running, void (*key_down)(int key, int rep
       *running = false;
       break;
     case SDL_KEYDOWN:
+      if (!g_panel_text && MarkKey(&event)) break;   /* marks work over a menu too */
       key_down(SNESRECOMP_SDL_EVENT_KEY(event), SNESRECOMP_SDL_EVENT_REPEAT(event));
       break;
     case SDL_KEYUP:
@@ -5627,7 +5629,8 @@ static char *ReportLogText(const char *dir) {
   return text;
 }
 
-static int ReportSave(const char *note, char *path, size_t cap) {
+/* `folder`: beside config.ini unless it is a full path. `name`: a mark's. */
+static SnesReportJob *ReportCapture(const char *note, const char *folder, const char *name) {
 #if defined(__aarch64__) || defined(_M_ARM64)
   const char *arch = "arm64";
 #elif defined(__x86_64__) || defined(_M_X64)
@@ -5639,10 +5642,15 @@ static int ReportSave(const char *note, char *path, size_t cap) {
   /* Beside config.ini and the saves: the current directory, wherever start-up
    * anchored it. In full, for the share sheet and the folder button. */
 #ifdef _WIN32
-  if (!_fullpath(dir, "reports", sizeof(dir))) return 0;
+  if (!_fullpath(dir, folder, sizeof(dir))) return NULL;
 #else
-  if (!getcwd(dir, sizeof(dir) - sizeof("/reports"))) return 0;
-  strcat(dir, "/reports");
+  if (*folder == '/') {
+    snprintf(dir, sizeof(dir), "%s", folder);
+  } else {
+    if (strlen(folder) + 2 >= sizeof(dir) || !getcwd(dir, sizeof(dir) - strlen(folder) - 1)) return NULL;
+    strcat(dir, "/");
+    strcat(dir, folder);
+  }
 #endif
   snprintf(system, sizeof(system), "%s %s, %s", SDL_GetPlatform(), arch,
            g_config.output_method == kOutputMethod_OpenGL ? "OpenGL" :
@@ -5654,15 +5662,163 @@ static int ReportSave(const char *note, char *path, size_t cap) {
   const SnesReportRequest request = {
     .dir = dir, .game = g_game->display_name, .version = g_game->build_version,
     .system = system, .note = note, .frame = g_present_frame,
-    .picture = g_frozen_w > 0 ? (const uint32_t *)g_frozen_frame : NULL,
+    /* A mark is made while playing: there the last frame is the picture. */
+    .picture = !name && g_frozen_w > 0 ? (const uint32_t *)g_frozen_frame : NULL,
     .picture_w = g_frozen_w, .picture_h = g_frozen_h,
     .settings_path = snesrecomp_desktop_config_path(), .log_text = log,
-    .extra = g_game->problem_report->extra,
+    .extra = g_game->problem_report ? g_game->problem_report->extra : NULL, .name = name,
   };
-  const int ok = snes_report_write(&request, path, cap);
+  SnesReportJob *job = snes_report_capture(&request);
   free(log);
+  return job;
+}
+
+static int ReportSave(const char *note, char *path, size_t cap) {
+  const int ok = snes_report_finish(ReportCapture(note, "reports", NULL), path, cap);
   host_report_breadcrumb("problem report %s", ok ? path : "could not be written");
   return ok;
+}
+
+/* ---- marks (docs/PLAYTEST_MARKS.md) ----
+ * For whoever tests a port: B keeps this moment as a report zip without
+ * stopping play, N adds a note to it, comma copies a text for an agent. Off
+ * unless "diagnostics/on.txt" lies beside the program. Nothing makes that
+ * file, and tools/package_game.py refuses a release that has it. */
+static struct {
+  bool on;
+  char dir[1100], name[64];   /* the last mark's, without an ending */
+  unsigned count, frame;
+  SDL_Thread *writer;         /* packs the last mark */
+} g_marks;
+static volatile int g_mark_failed;
+
+static void MarksStart(void) {
+  /* SNESRECOMP_MARKS=<folder>: switch the marking keys on and keep the marks there. */
+  const char *dir = HostGetenv("MARKS");
+  if (dir) {
+    snprintf(g_marks.dir, sizeof(g_marks.dir), "%s", dir);
+  } else {
+    char on[1100];
+    FILE *f = snesrecomp_exe_dir_path("diagnostics/on.txt", on, sizeof(on)) ? fopen(on, "rb") : NULL;
+    if (!f) return;
+    fclose(f);
+    if (!snesrecomp_exe_dir_path("diagnostics", g_marks.dir, sizeof(g_marks.dir))) return;
+  }
+  g_marks.on = true;
+  host_report_breadcrumb("marking keys on: %s", g_marks.dir);
+}
+
+static int MarkWrite(void *job) {
+  char path[1300];
+  if (!snes_report_finish((SnesReportJob *)job, path, sizeof(path))) g_mark_failed = 1;
+  return 0;
+}
+static void MarksFinish(void) {
+  if (g_marks.writer) SDL_WaitThread(g_marks.writer, NULL);
+  g_marks.writer = NULL;
+}
+static FILE *MarkFile(const char *ending, const char *mode) {
+  char path[1300];
+  snprintf(path, sizeof(path), "%s/%s%s", g_marks.dir, g_marks.name, ending);
+  return fopen(path, mode);
+}
+static bool MarkText(const char *ending, const char *text) {
+  FILE *f = MarkFile(ending, "wb");
+  if (!f) return false;
+  const bool ok = fputs(text, f) >= 0;
+  return fclose(f) == 0 && ok;
+}
+
+static void MarkNow(const char *note) {
+  if (!g_marks.on) return;
+  if (g_netplay_session) {
+    snes_osd_push("Not available during netplay", 3000);
+    return;
+  }
+  char stamp[32], text[64];
+  const time_t now = time(NULL);
+  const struct tm *tm = localtime(&now);
+  if (!tm) return;
+  strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", tm);
+  MarksFinish();
+  snprintf(g_marks.name, sizeof(g_marks.name), "mark-%s-%u", stamp, ++g_marks.count);
+  g_marks.frame = g_present_frame;
+  SnesReportJob *job = ReportCapture(note, g_marks.dir, g_marks.name);
+  g_mark_failed = !job;
+  if (job && !(g_marks.writer = SDL_CreateThread(MarkWrite, "snes-mark", job))) MarkWrite(job);
+  if (job && *note) MarkText(".txt", note);
+  snprintf(text, sizeof(text), "MARK %u", g_marks.count);
+  if (job) snes_osd_push(text, 1500);
+  host_report_breadcrumb("%s at frame %u", g_marks.name, g_marks.frame);
+}
+
+static int MarkSaveNote(const char *note, char *path, size_t cap) {
+  snprintf(path, cap, "%s/%s.txt", g_marks.dir, g_marks.name);
+  return MarkText(".txt", note);
+}
+
+/* What an agent needs to start on the last mark, in a file and to paste. */
+static void MarkPrompt(bool clipboard) {
+  char note[SNES_REPORT_NOTE_MAX + 1] = "", text[4096];
+  FILE *f = MarkFile(".txt", "rb");
+  if (f) {
+    note[fread(note, 1, sizeof(note) - 1, f)] = 0;
+    fclose(f);
+  }
+  snprintf(text, sizeof(text),
+           "%s: MARK %u, frame %u, version %s\n\nWhat is wrong: %s\n\n"
+           "File: %s/%s.zip (a save state, the picture, the 3 seconds before, and up to two minutes of buttons "
+           "leading there; docs/PLAYTEST_MARKS.md in the snesrecomp toolkit)\n\n"
+           "Play it again on two builds: python snesrecomp/tools/replay.py \"%s/%s.zip\" --old OLD --new NEW --rom ROM --to FOLDER\n\n"
+           "Please find the cause, fix it, and prove the fix with that replay.\n",
+           g_game->display_name, g_marks.count, g_marks.frame, g_game->build_version ? g_game->build_version : "dev",
+           *note ? note : "(no note: see the picture and the clip)", g_marks.dir, g_marks.name, g_marks.dir, g_marks.name);
+  const bool ok = MarkText("-prompt.md", text);
+  if (clipboard) SDL_SetClipboardText(text);
+  snprintf(text, sizeof(text), ok ? "MARK %u copied" : "MARK %u: the text could not be written", g_marks.count);
+  snes_osd_push(text, 1500);
+}
+
+/* A key press of the marking keys; the game does not get it. */
+static bool MarkKey(const SDL_Event *event) {
+  const int key = SNESRECOMP_SDL_EVENT_KEY(*event);
+  if (!g_marks.on || (key != 'b' && key != 'n' && key != ',') ||
+      (SNESRECOMP_SDL_EVENT_MOD(*event) & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT)))
+    return false;
+  const SDL_Scancode sc = snesrecomp_sdl_scancode_from_key((SDL_Keycode)key);
+  if (sc > SDL_SCANCODE_UNKNOWN && sc < SDL_SCANCODE_COUNT) g_hotkey_keys[sc] = 1, g_hotkey_keys_any = true;
+  if (SNESRECOMP_SDL_EVENT_REPEAT(*event)) return true;
+  if (key == 'b' || (key == 'n' && !g_marks.count)) MarkNow("");
+  if (key == 'n' && g_marks.count) {
+    static char title[32];
+    snprintf(title, sizeof(title), "Note for MARK %u", g_marks.count);
+    snes_report_panel_ask(title, MarkSaveNote);
+    snes_overlay_panel_open(g_report_panel);
+  } else if (key == ',' && g_marks.count) {
+    MarkPrompt(true);
+  }
+  return true;
+}
+
+/* Between frames, `frame` of them done. */
+static void MarksTick(unsigned frame) {
+  /* SNESRECOMP_MARK_AT=<frame>[,<frame>...]: mark there by itself, for headless runs (needs SNESRECOMP_MARKS). */
+  static const char *at = (const char *)1;
+  if (!g_marks.on) return;
+  if (at == (const char *)1) at = HostGetenv("MARK_AT");
+  if (at && *at) {
+    char *end = NULL;
+    const long want = strtol(at, &end, 10);
+    if (end == at) at = NULL;
+    else if ((long)frame >= want) {
+      at = *end == ',' ? end + 1 : end;
+      MarkNow("");
+    }
+  }
+  if (g_mark_failed) {
+    g_mark_failed = 0;
+    snes_osd_push("The mark could not be written", 5000);
+  }
 }
 
 #ifdef __ANDROID__
@@ -5705,14 +5861,15 @@ static int SetReportsGet(void *ud) { (void)ud; return g_config.problem_reports; 
 static void SetReportsSet(void *ud, int v) {
   (void)ud;
   g_config.problem_reports = v != 0;
-  snes_report_enable(v);
+  snes_report_enable(v || g_marks.on);
 }
 
 static void ReportStart(void) {
-  if (!g_game->problem_report) return;
+  MarksStart();
+  if (!g_game->problem_report && !g_marks.on) return;
   const SnesReportPanelHost host = {
-    .save = ReportSave, .send_to = g_game->problem_report->send_to,
-    .note = g_game->problem_report->note,
+    .save = ReportSave, .send_to = g_game->problem_report ? g_game->problem_report->send_to : NULL,
+    .note = g_game->problem_report ? g_game->problem_report->note : NULL,
 #ifdef __ANDROID__
     .show = snesrecomp_android_share, .show_label = "Share", .keyboard = ReportKeyboard,
 #else
@@ -5720,7 +5877,7 @@ static void ReportStart(void) {
 #endif
   };
   g_report_panel = snes_report_panel_register(&host);
-  snes_report_enable(g_report_panel >= 0 && g_config.problem_reports);
+  snes_report_enable(g_marks.on || (g_report_panel >= 0 && g_config.problem_reports));
 }
 
 /* The buttons of the frame about to run, for the report's replay. */
@@ -9329,6 +9486,7 @@ error_reading:;
           break;
         }
 #endif
+        if (MarkKey(&event)) break;
         if (SNESRECOMP_SDL_EVENT_REPEAT(event) &&
             !KeyRunsWhileHeld(FindCmdForSdlKey(SNESRECOMP_SDL_EVENT_KEY(event), SNESRECOMP_SDL_EVENT_MOD(event))))
           break;
@@ -9422,6 +9580,10 @@ error_reading:;
       case LUA_HOST_RESET:
         ConsoleReset();
         break;
+      case LUA_HOST_MARK:
+        if (!g_marks.on) lua_bridge_host_request_failed("client.mark: marking is off (docs/PLAYTEST_MARKS.md)");
+        else { MarkNow(lua_path); MarkPrompt(false); }
+        break;
       case LUA_HOST_EXIT:
         running = false;
         exit_reason = "lua client.exit";
@@ -9431,6 +9593,7 @@ error_reading:;
       }
       if (!running) break;
     }
+    MarksTick(frameCtr);
     SnesReviewPublish(frameCtr, g_paused);
     const bool pause_audio = g_paused || lua_bridge_paused();
     if (pause_audio != audiopaused) {
@@ -9903,6 +10066,7 @@ error_reading:;
     bool runahead_captured = false;
     {
       const uint32 word = lua_bridge_frame_start(inputs | GetActiveControllers() | debug_server_get_controller_active_mask());
+      if (lua_bridge_take_writes()) snes_report_break();   /* no button explains those */
       if (prepare_frame) snes_report_break();
       else ReportNoteInput(word);
       if (prepare_frame || FastForward() || !snes_runahead_run_frame(word))
@@ -10185,6 +10349,7 @@ error_reading:;
 #endif
   }
   lua_bridge_shutdown();
+  MarksFinish();
   HeadlessCapture_Finish();
   host_report_breadcrumb("exit: %s after %u frames", exit_reason, frameCtr);
   host_report_breadcrumb("video totals: simulations=%u presentations=%llu seconds=%.3f",

@@ -99,6 +99,7 @@ doing anything. **Opt-in** means the port or the player turns it on.
 | [`--unpaced` headless gates](docs/HEADLESS_GATES.md) | Checks that took hours in minutes |
 | [Compiled-code oracle](docs/ORACLE.md) | Checks compiled code against the interpreter while the game runs |
 | [Per-function tester](docs/FUNC_DIFF.md) and [instruction fuzzer](docs/INSN_FUZZ.md) | Find recompiler and interpreter disagreements with a seed that repeats them |
+| [Marks](docs/PLAYTEST_MARKS.md) and `tools/replay.py` | One key keeps the moment something looks wrong, with the two minutes before it; the same buttons then play on the old and the new build and show what the fix changed. `tools/marks.py` keeps fixed bugs as checks |
 | [`tools/envvars.py`](docs/ENV_VARS.md) | Every environment variable the code reads |
 
 ## Showcase

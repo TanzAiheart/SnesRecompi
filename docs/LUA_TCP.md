@@ -38,7 +38,7 @@ Use `--port N` before the subcommand to select another port. `LuaClient` in
 | `joypad` | `set(buttons[, controller])`, `get([controller])` |
 | `event` | `onframestart`, `onframeend`, `unregisterbyid`, `unregisterbyname` |
 | `emu` | `framecount`, `getsystemid`, `frameadvance` |
-| `client` | `pause`, `unpause`, `ispaused`, `reboot_core`, `exit` |
+| `client` | `pause`, `unpause`, `ispaused`, `reboot_core`, `exit`, `mark(note)` |
 | `savestate` | `save(path)`, `load(path)`, `saveslot(n)`, `loadslot(n)` |
 | `console` | `log`; global `print` also captures output |
 
@@ -89,6 +89,9 @@ These calls do not act inside the Lua call. Each records one request, and the
 host applies it at its next frame boundary, outside the guest frame, also while
 paused. A second request before that boundary raises an error, so advance a
 frame between them; in a `run` script, call `emu.frameadvance()` after each.
+`client.mark(note)` makes a [mark](PLAYTEST_MARKS.md) at the next frame boundary, when
+marking is on.
+
 `client.exit` waits until the reply to its own request has been sent. A save or
 load that fails is printed to stderr and reported in the `error` field of the
 next `status`; like callback errors, any other command clears it.

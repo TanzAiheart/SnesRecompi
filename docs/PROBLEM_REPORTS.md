@@ -31,7 +31,7 @@ That is all: no file to create, nothing for the launcher to do. The player gets
   something else stays with that;
 - a **RECORD FOR REPORTS** switch, on unless the player turns it off
   (`[General] ProblemReports = 0`). Off, a report still holds the save state
-  and the picture, not the seconds before.
+  and the picture, not the minutes before.
 
 The note can be typed, or picked with a controller, mouse or finger; five
 buttons write a whole sentence. Reports go to `reports` in the game's data
@@ -48,7 +48,8 @@ A match over the network cannot be reported from inside it.
 | `report.txt`, `report.json` | the note, game, version, system, time |
 | `picture.png` | the game's picture, without the menu |
 | `state.sav` | a save state of the moment |
-| `before.sav`, `inputs.txt` | 15 to 30 seconds earlier, and every button since |
+| `before.sav`, `inputs.txt` | 120 to 150 seconds earlier (less after a shorter time of play, a load or a reset), and every button since |
+| `hashes.txt` | a check of the game's memory for every second in between |
 | `clip/f000.png` ... | up to the last 3 seconds, every second frame |
 | `settings.txt` | `config.ini` without names, paths, tokens or controller ids |
 | `log.txt` | the host's log, with folders, the user name and IPv4 addresses removed |
@@ -67,7 +68,7 @@ still be in them. The note is the player's own words, unchanged.
 ```
 python tools/open_report.py REPORT.zip                          what they wrote
 python tools/open_report.py REPORT.zip --game GAME.exe          the moment itself
-python tools/open_report.py REPORT.zip --game GAME.exe --before the seconds before, with their buttons
+python tools/open_report.py REPORT.zip --game GAME.exe --before the minutes before, with their buttons
 python tools/open_report.py REPORT.zip --game GAME.exe --check  no window: pictures of both
 ```
 
@@ -81,6 +82,10 @@ memory as the player's. If not, `state.sav` is still exact; the replay differs
 when the game was built from different code, or when something other than
 buttons changed the game (a cheat, a setting, a script).
 
+[`tools/replay.py`](PLAYTEST_MARKS.md#playing-a-mark-again) plays a report on two
+builds side by side and says what differs: the way to prove a fix with the
+player's own report.
+
 Save states open across systems: every saved structure was compared between the
 Windows x64 and Android arm64 compilers and has the same layout (Linux and macOS
 follow the same rules as Android). A state from a build with the other
@@ -89,10 +94,11 @@ DSP-1 choice (`docs/DSP1_IMPLEMENTATIONS.md`) is refused, as always.
 ## Cost
 
 Super Mario World on a desktop CPU, unpaced, four runs each way: 0.7% (about
-0.01 ms a frame). Memory: up to 24 MB of pictures and two save states (1.2 MB
+0.01 ms a frame). Memory: up to 24 MB of pictures and five save states (1.2 MB
 each there). Recording never changes the game: every frame's memory was the same
 with it on and off. Nothing is written to disk until the player saves a report.
-Not measured on a phone.
+That was measured with two states 15 seconds apart; now it is five, 30 seconds
+apart, and a memory check once a second. Not measured on a phone.
 
 `SNESRECOMP_PANEL_SCRIPT` drives the panel in a headless run (`K<code>` types
 a character); see [Title UI hooks](TITLE_UI_HOOKS.md).

@@ -23,7 +23,7 @@ from content_helpers import built_helpers
 
 FORBIDDEN = ("*.sfc", "*.smc", "*.rom", "*.bin", "*.iso", "*.chd", "*.cue",
              "*.gpr", "*.rep/*", "*/funcs.h", "*/dispatch_v2.c", "*.pdb",
-             "rom.cfg", "*.srm", "*.state", "*.sav", "*toolchain*", "*emulator*.exe")
+             "rom.cfg", "diagnostics/*", "*/diagnostics/*", "*.srm", "*.state", "*.sav", "*toolchain*", "*emulator*.exe")
 
 
 def assert_release_sources(title, build_dir=None):

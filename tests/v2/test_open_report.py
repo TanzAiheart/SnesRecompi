@@ -58,12 +58,22 @@ def test_report_reads_back(report):
         assert b"/usr/lib" not in z.read("log.txt")
         size, raw = png(z.read("picture.png"))
         assert size == (64, 32) and raw[4:7] == bytes((0, 0, 77))
-        assert info["state"] and info["before_frames"] == 1100 and info["clip_frames"] == 90
+        assert info["state"] and info["before_frames"] == 7400 and info["clip_frames"] == 90
         assert "caf\u00e9 \"door\"" in info["note"]
-        assert z.read("before.sav")[:2] == bytes((901 & 255, 901 >> 8))
-        assert z.read("state.sav")[:2] == bytes((2000 & 255, 2000 >> 8))
+        assert z.read("before.sav")[:2] == bytes((1801 & 255, 1801 >> 8))
+        assert z.read("state.sav")[:2] == bytes((9200 & 255, 9200 >> 8))
         lines = [l for l in z.read("inputs.txt").decode().splitlines() if not l.startswith("#")]
-        assert lines == ["100 1:A", "110 1:-", "1100 4:Y"]
+        assert lines == ["1200 1:A", "1210 1:-", "7400 4:Y"]
+        # One memory check a second, on the frame numbers a replay has.
+        hashes = [l.split() for l in z.read("hashes.txt").decode().splitlines() if l[0] != "#"]
+        assert [int(h[0]) for h in hashes] == list(range(60, 7400, 60))
+        assert all(h[1] == f"{zlib.crc32(bytes([(1800 + int(h[0])) & 255]) + bytes(0x1FFFF)):08x}" for h in hashes)
+
+
+def test_a_mark_keeps_its_name_and_the_older_reports(report):
+    mark = report.parent / "second/mark-1.zip"
+    with zipfile.ZipFile(mark) as z:
+        assert z.testzip() is None and "picture.png" in z.namelist()
 
 
 def test_rom_is_taken_from_the_callers_folder(report, tmp_path, monkeypatch):

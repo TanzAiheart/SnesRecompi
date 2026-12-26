@@ -41,11 +41,18 @@ static int save(const char *note, char *path, size_t cap) {
     if (ok) snprintf(g_last, sizeof g_last, "%s", path);
     return ok;
 }
+static char g_note[100];
+static int note_only(const char *note, char *path, size_t cap) {
+    snprintf(g_note, sizeof g_note, "%s", note);
+    snprintf(path, cap, "x");
+    return 1;
+}
 static void show(const char *p) { snprintf(g_shown, sizeof g_shown, "%s", p); }
 
 static void play(int from, int to, uint16_t (*pad)(int)) {
     static uint32_t px[32 * 16];
     for (int f = from; f <= to; f++) {
+        g_ram[0] = (unsigned char)(f - 1);   /* what the frame before left */
         g_state[0] = (unsigned char)f; g_state[1] = (unsigned char)(f >> 8);
         const uint16_t p[4] = {pad(f), 0, 0, (uint16_t)(f == to ? 2 : 0)};
         snes_report_note_input(p);
@@ -53,7 +60,7 @@ static void play(int from, int to, uint16_t (*pad)(int)) {
         snes_report_note_frame(px, 32, 16);
     }
 }
-static uint16_t held(int f) { return f >= 1000 && f < 1010 ? 0x100 : f == 1500 ? 0x30 : 0; }
+static uint16_t held(int f) { return f >= 3000 && f < 3010 ? 0x100 : f == 1500 ? 0x30 : 0; }
 
 static void eq(char *got, const char *want) {
     if (!got || strcmp(got, want)) { printf("FAILED: got\n%s\nwanted\n%s\n", got ? got : "(null)", want); exit(1); }
@@ -106,7 +113,7 @@ int main(int argc, char **argv) {
     const int id = snes_report_panel_register(&host);
     CHECK(id >= 0);
     snes_report_enable(1);
-    play(1, 2000, held);          /* states at frames 1, 901, 1801: keeps two */
+    play(1, 9200, held);          /* states at frames 1, 1801 ... 9001: keeps the last five */
     snes_overlay_panel_open(id);
     CHECK(snes_overlay_panel_take_request() == id);
     snes_overlay_panel_begin(id);
@@ -165,6 +172,30 @@ int main(int argc, char **argv) {
     }
     CHECK(old == 9);
     CHECK((f = fopen(path, "rb"))); fclose(f);    /* not our name: left alone */
+    /* a mark: packed later from its own copy, under its own name, and no old
+     * report goes for it */
+    const SnesReportRequest mq = {.dir = g_dir, .game = "T", .name = "mark-1"};
+    play(1, 200, held);
+    SnesReportJob *job = snes_report_capture(&mq);
+    CHECK(job);
+    snes_report_enable(0);
+    snes_report_enable(1);
+    CHECK(snes_report_finish(job, path, sizeof path) && strstr(path, "/mark-1.zip"));
+    CHECK(!snes_report_capture(&(SnesReportRequest){.dir = "no/such/folder/here", .name = "x"}));
+
+    /* the panel asks for a note once, then is the report's again */
+    *g_last = 0;
+    snes_report_panel_ask("Note for MARK 1", note_only);
+    snes_overlay_panel_begin(id);
+    p = snes_overlay_panel_current();
+    p->handle_text("a door");
+    shot(p, "ask");
+    p->handle_key(13, 0);
+    shot(p, "ask-saving");
+    p->poll_nav(0, 0);
+    CHECK(!snes_overlay_panel_is_up() && !strcmp(g_note, "a door") && !*g_last);
+    snes_overlay_panel_end();
+
     /* a title's own last sentence, at a length that fills the page */
     SnesReportPanelHost own = host;
     own.note = "Attach it to a new issue on the GitHub page. Anyone can download it there, and it holds "

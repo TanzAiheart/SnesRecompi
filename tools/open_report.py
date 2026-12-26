@@ -24,7 +24,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-NAMES = re.compile(r"(report\.(txt|json)|picture\.png|(state|before)\.sav|inputs\.txt|settings\.txt|log\.txt"
+NAMES = re.compile(r"(report\.(txt|json)|picture\.png|(state|before)\.sav|inputs\.txt|hashes\.txt|settings\.txt|log\.txt"
                    r"|clip/f\d{3}\.png|game/[A-Za-z0-9._-]{1,80})")
 LIMIT = 64 << 20
 # The player's window and speed are not the bug; a hidden run must not have them.

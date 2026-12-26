@@ -21,7 +21,11 @@ static struct {
     Item item[kMaxItems];
     char note[SNES_REPORT_NOTE_MAX + 1], path[1200];
     uint32_t prev, next_repeat;
+    const char *title;                   /* snes_report_panel_ask's */
+    int (*save)(const char *, char *, size_t);
 } s = {.id = -1};
+static const char *s_ask_title;
+static int (*s_ask_save)(const char *, char *, size_t);
 static uint32_t s_px[W * H];
 static char s_keys[40][2];
 
@@ -57,7 +61,7 @@ static void layout(void) {
     item(5, PAD, 346, kb ? 160 : 242, 34, kSpace, "Space", NULL);
     if (kb) item(5, PAD + 163, 346, 162, 34, kKeyboard, "Keyboard", NULL);
     item(5, kb ? PAD + 328 : PAD + 245, 346, kb ? 160 : 243, 34, kDelete, "Delete", NULL);
-    item(6, PAD, 388, 242, 36, kSave, "Save report", NULL);
+    item(6, PAD, 388, 242, 36, kSave, s.title ? "Save note" : "Save report", NULL);
     item(6, PAD + 245, 388, 243, 36, kClose, "Cancel", NULL);
 }
 
@@ -90,7 +94,8 @@ static void save(void) {
     layout();
 }
 static void save_now(void) {
-    s.page = s_host.save(s.note, s.path, sizeof s.path) ? 1 : 2;
+    s.page = (s.save ? s.save : s_host.save)(s.note, s.path, sizeof s.path) ? 1 : 2;
+    if (s.title && s.page == 1) { close_panel(); return; }
     layout();
 }
 static void press(int i) {
@@ -220,7 +225,7 @@ static int image(const uint32_t **px, int *w, int *h) {
     for (int i = 0; i < W * H; i++) s_px[i] = kBack;
     snes_ovl_stroke_rect(s_px, W, H, 0, 0, W, H, kPicked);
     if (!s.page) {
-        text(PAD, 10, "Report a problem", kText);
+        text(PAD, 10, s.title ? s.title : "Report a problem", kText);
         snes_ovl_fill_rect(s_px, W, H, PAD, 42, W - 2 * PAD, 114, kBox);
         snes_ovl_stroke_rect(s_px, W, H, PAD, 42, W - 2 * PAD, 114, kKey);
         if (*s.note) {
@@ -229,11 +234,12 @@ static int image(const uint32_t **px, int *w, int *h) {
             wrapped(PAD + 8, 50, W - 2 * PAD - 16, t, kText, kNoteLines);
         } else {
             wrapped(PAD + 8, 50, W - 2 * PAD - 16,
+                    s.title ? "What is wrong here? Type it, or pick words below." :
                     "What went wrong? Type it, or pick words below. "
-                    "The last seconds of play go with it.", kDim, kNoteLines);
+                    "The last minutes of play go with it.", kDim, kNoteLines);
         }
     } else if (s.page == 3) {
-        text(PAD, 10, "Saving the report...", kText);
+        text(PAD, 10, s.title ? "Saving the note..." : "Saving the report...", kText);
         s.shown = 1;
     } else if (s.page == 1) {
         const char *leaf = s.path;
@@ -252,7 +258,7 @@ static int image(const uint32_t **px, int *w, int *h) {
                  "Send it privately: please do not post it where everyone can download it.");
         wrapped(PAD, y, W - 2 * PAD, t, kDim, 10);
     } else {
-        text(PAD, 10, "Report not saved", kText);
+        text(PAD, 10, s.title ? "Note not saved" : "Report not saved", kText);
         wrapped(PAD, 48, W - 2 * PAD, "The file could not be written. "
                 "Is the disk full, the game's folder read-only, or its path very long?", kText, 6);
     }
@@ -273,6 +279,8 @@ static void begin(void) {
     memset(&s, 0, sizeof s);
     s.id = id;
     s.open = 1;
+    s.title = s_ask_title; s.save = s_ask_save;
+    s_ask_title = NULL; s_ask_save = NULL;
     s.prev = ~0u;                        /* buttons held from the menu are not presses */
     layout();
 }
@@ -284,5 +292,9 @@ int snes_report_panel_register(const SnesReportPanelHost *host) {
         .begin = begin, .poll_nav = poll_nav, .handle_key = handle_key, .handle_text = handle_text,
         .handle_mouse = handle_mouse, .image = image};
     return s.id = snes_overlay_panel_register(&p);
+}
+void snes_report_panel_ask(const char *title, int (*save)(const char *, char *, size_t)) {
+    s_ask_title = title;
+    s_ask_save = save;
 }
 const char *snes_report_panel_note(void) { return s.note; }
