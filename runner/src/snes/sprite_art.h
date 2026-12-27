@@ -12,7 +12,8 @@
  * Little endian:
  *   "SNESOBA1", u32 palettes, u32 drawings
  *   palettes: u16 colour[8][16], BGR555
- *   drawings: u32 palette, u16 w, h, pieces, 0
+ *   drawings: u32 palette, u16 w, h, pieces, kind (0, or 1: an 8x8 one that is
+ *             a Mode 1 background tile too)
  *             pieces: s16 x, y; u8 size, slot, flip (1 x, 2 y), 0; u64 hash
  *             u16 change[h][w]: three signed 5-bit steps, red lowest;
  *             0x8000 where the art has a dot

@@ -392,7 +392,7 @@ static void RenderPlan(Ppu *p, const SnesMotionRecord *record, const MotionPlan 
   p->renderVram = NULL;
   p->extraObjects = NULL;
   p->extraObjectCount = 0;
-  p->objectArt = NULL;
+  p->objectArt = NULL; p->tileArt = NULL;
   p->hdFrame = NULL;
   p->hdCapture = NULL;
   p->hiresBuffer = NULL;

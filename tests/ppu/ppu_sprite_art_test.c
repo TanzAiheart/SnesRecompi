@@ -117,6 +117,46 @@ int main(void) {
   Draw(1);
   assert(!memcmp(picture[0], picture[1], sizeof picture[0]));
   SnesSpriteArtDestroy(art);
+
+  /* A drawing that is a background tile too: tile 1, +4 everywhere. Tile 2 has none. */
+  memcpy(file, "SNESOBA1", 8); size = 8;
+  Put(1, 4); Put(1, 4);
+  for (int i = 0; i < 128; i++) Put(i < 4 ? colors[i] : 0, 2);
+  Put(0, 4); Put(8, 2); Put(8, 2); Put(1, 2); Put(1, 2);
+  Put(0, 2); Put(0, 2); Put(8, 1); Put(0, 1); Put(0, 1); Put(0, 1); Put(one, 8);
+  for (int i = 0; i < 64; i++) Put((i & 7) == 7 ? 0 : i >= 56 ? 0x8008 : 0x8004, 2);
+  for (size_t cut = 0; cut < size; cut++) assert(!SnesSpriteArtParse(file, cut));
+  art = SnesSpriteArtParse(file, size);
+  assert(art);
+  ppu->screenEnabled[0] = 1; ppu->bgXsc[0] = 0x40; ppu->bgTileAdr = 0; /* the map at 0x4000 */
+  memcpy(&ppu->cgram[3 * 16], colors, sizeof colors);
+  ppu->vram[0x4000 + 5 * 32 + 6] = 1 | 3 << 10;          /* at 48,40 */
+  ppu->vram[0x4000 + 5 * 32 + 7] = 2 | 3 << 10;
+  ppu->vram[0x4000 + 5 * 32 + 8] = 1 | 3 << 10 | 0xc000; /* turned both ways */
+  ppu->hScroll[0] = 3; ppu->vScroll[0] = 2;
+  Draw(0);
+  memcpy(vram, ppu->vram, sizeof vram); memcpy(cgram, ppu->cgram, sizeof cgram);
+  SnesSpriteArtBind(art, ppu);
+  Draw(1);
+  assert(!memcmp(vram, ppu->vram, sizeof vram) && !memcmp(cgram, ppu->cgram, sizeof cgram));
+  int row = 0;
+  while (row < 200 && !At(0, 45, row)) row++;
+  assert(row > 30 && row < 45);
+  assert(Red(At(0, 45, row)) == 10 && Red(At(1, 45, row)) == 14 && Red(At(1, 45, row + 7)) == 18);
+  assert(Red(At(1, 51, row)) == 24 && Red(At(1, 52, row)) == 20);      /* its last column has no art */
+  assert(At(1, 53, row) == At(0, 53, row) && Red(At(0, 53, row)) == 16);
+  assert(Red(At(1, 61, row + 1)) == 20 && Red(At(1, 62, row)) == 28 && Red(At(1, 68, row)) == 18 && Red(At(1, 68, row + 1)) == 14);
+  int moved = 0;
+  for (int i = 0; i < 256 * 224; i++) moved += picture[0][i] != picture[1][i];
+  assert(moved == 2 * 56);
+  ppu->bgmode = 3;                                       /* only Mode 1 */
+  Draw(1);
+  assert(!ppu->tileArt);
+  ppu->bgmode = 1;
+  SnesSpriteArtBind(NULL, ppu);
+  Draw(1);
+  assert(!ppu->tileArt && !memcmp(picture[0], picture[1], sizeof picture[0]));
+  SnesSpriteArtDestroy(art);
   puts("sprite art: ok");
   return 0;
 }

@@ -1993,6 +1993,26 @@ static uint16 PpuReadTilemapEntry(Ppu *ppu, uint layer, int tx, int ty) {
   return PpuRenderVram(ppu)[PpuTilemapWordAddress(ppu, layer, tx, ty)];
 }
 
+/* The picture's colour for a background dot (sprite_art.h). The dot is looked
+ * up again from the scroll; where a layer policy moved it, its colour number
+ * does not agree and it stays as it is. */
+uint16_t PpuTileArtColor(const Ppu *ppu, uint16_t pixel, size_t x) {
+  const unsigned layer = (pixel >> 8) & 15;
+  const int sx = (int)x - kPpuLineBorder + ppu->hScroll[layer], sy = ppu->tileArtLine + ppu->vScroll[layer];
+  const uint16 *vram = PpuRenderVram(ppu);
+  const unsigned word = vram[PpuTilemapWordAddress((Ppu *)ppu, layer, sx >> 3, sy >> 3)];
+  const unsigned at = (PPU_bgTileAdr(ppu, layer) + (word & 0x3ff) * 16) & 0x7fff, palette = word >> 10 & 7;
+  const unsigned art = ppu->tileArt[(at >> 4) * 8 + palette];
+  if (art) {
+    const unsigned tx = word & 0x4000 ? 7 - (sx & 7) : sx & 7, ty = word & 0x8000 ? 7 - (sy & 7) : sy & 7;
+    const unsigned a = vram[at + ty] >> (7 - tx), b = vram[at + ty + 8] >> (7 - tx);
+    const unsigned dot = (a & 1) | (a >> 7 & 2) | (b & 1) << 2 | (b >> 7 & 2) << 2;
+    const unsigned color = ppu->tileArtColors[art - 1][ty * 8 + tx];
+    if (dot && (pixel & 255) == palette * 16 + dot && (color & 0x8000)) return color & 0x7fff;
+  }
+  return ppu->cgram[pixel & 255];
+}
+
 /* Capture a native-width Mode 1 4bpp layer independently of the compositor.
  * Star Fox temporarily changes its 3D scene from Mode 2 to Mode 1 for flashes
  * and scripted effects while retaining the same landscape and GSU surface.
@@ -3129,6 +3149,7 @@ static NOINLINE void PpuDrawHiresSubDots(Ppu *ppu, uint y,
 }
 
 static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
+  ppu->tileArtLine = (int)y;
   const bool hires = ppu->hiresBuffer && PPU_pseudoHires(ppu) && y <= 240;
   if (hires) {
     ppu->hiresLines[y == 240 ? 0 : y] = 1;

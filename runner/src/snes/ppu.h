@@ -401,6 +401,12 @@ struct Ppu {
   void (*objectArtFrame)(void *context, struct Ppu *ppu);
   void *objectArtContext;
   int objectArtLine;
+  /* The same for Mode 1 background tiles: for each VRAM tile and palette
+   * (tile * 8 + palette) the number of its 8x8 picture plus one, or 0. NULL
+   * when no tile in use has one. objectArtFrame sets it. */
+  const uint16_t *tileArt;
+  const uint16_t (*tileArtColors)[64];
+  int tileArtLine;
   /* Per-source isolated priority pixels for generic host-overlay captures. */
   PpuPixelPrioBufs overlayBuffers[kPpuOverlaySource_Count];
   PpuOverlayCapture overlayCaptures[kPpuOverlaySource_Count];
@@ -477,8 +483,10 @@ void PpuSetExtraObjects(Ppu *ppu, const PpuExtraObject *objects, size_t count);
 bool PpuComposeExtraObjects(const PpuExtraObject *objects, size_t count,
     int y, int x0, size_t width, unsigned first_slot,
     uint16_t *depth, uint16_t *colors, uint64_t *order);
+uint16_t PpuTileArtColor(const Ppu *ppu, uint16_t pixel, size_t x);
 static inline uint16_t PpuPixelColor(const Ppu *ppu, uint16_t pixel, size_t x) {
   unsigned layer=(pixel>>8)&15;
+  if (ppu->tileArt && layer<2) return PpuTileArtColor(ppu, pixel, x);
   if ((ppu->extraObjectCount || ppu->objectArt) && (layer==4 || layer==6) &&
       (ppu->objectColors[x]&0x8000)) return ppu->objectColors[x]&0x7fff;
   return ppu->cgram[pixel&255];
