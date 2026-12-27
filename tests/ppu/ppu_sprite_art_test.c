@@ -157,6 +157,70 @@ int main(void) {
   Draw(1);
   assert(!ppu->tileArt && !memcmp(picture[0], picture[1], sizeof picture[0]));
   SnesSpriteArtDestroy(art);
+  /* The text layer: a rule by a dot's surroundings wins over the one by the dot
+   * alone, on the main and the sub screen, and a row of the layer may be typed anew. */
+  ppu_reset(ppu);
+  ppu->inidisp = 15; ppu->bgmode = 9; ppu->screenEnabled[0] = 4;
+  for (int i = 0; i < 128; i++) ppu->oam[i * 2] = 0xf000;
+  static const uint16_t text[4] = { 0, 20, 10, 5 };
+  memcpy(&ppu->cgram[4 * 4], text, sizeof text);
+  ppu->bgXsc[2] = 0x41; ppu->bgTileAdr = 0;              /* two screens wide, at 0x4000 */
+  ppu->vram[1 * 8 + 3] = 0x0018;                         /* two dots of colour 1 in row 3 */
+  ppu->vram[0x4000 + 5 * 32 + 6] = 1 | 4 << 10;
+  ppu->vram[0x4400 + 5 * 32 + 1] = 1 | 4 << 10;          /* on the second screen */
+  ppu->hScroll[2] = 40; ppu->vScroll[2] = 3;
+  uint64_t alone = 17, around = 0;                       /* the left dot: only a right neighbour */
+  static const uint8_t left[13] = { 17, 0, 0, 0, 17 };
+  for (int i = 0; i < 13; i++) around = around * 0x100000001b3u ^ left[i];
+  memcpy(file, "SNESOBA1", 8); size = 8;
+  Put(1, 4); Put(1, 4);
+  for (int i = 0; i < 128; i++) Put(i < 4 ? colors[i] : 0, 2);
+  Put(0, 4); Put(8, 2); Put(8, 2); Put(1, 2); Put(0, 2);
+  Put(0, 2); Put(0, 2); Put(8, 1); Put(0, 1); Put(0, 1); Put(0, 1); Put(one, 8);
+  for (int i = 0; i < 64; i++) Put(0x8004, 2);
+  const size_t plain = size;                             /* whole without a text part */
+  memcpy(file + size, "SNESTXT1", 8); size += 8;
+  for (int i = 0; i < 32; i++) Put(i >> 2 == 4 ? text[i & 3] : 0, 2);
+  Put(1, 4); Put(0, 4); Put(0, 4); Put(1, 4);
+  Put(around, 8); Put(0x8006, 2); Put(alone, 8); Put(0x801e, 2);
+  for (size_t cut = 0; cut < size; cut++) {
+    art = SnesSpriteArtParse(file, cut);
+    assert(!art == (cut != plain));
+    SnesSpriteArtDestroy(art);
+  }
+  art = SnesSpriteArtParse(file, size);
+  assert(art);
+  Draw(0);
+  memcpy(vram, ppu->vram, sizeof vram); memcpy(cgram, ppu->cgram, sizeof cgram);
+  SnesSpriteArtBind(art, ppu);
+  Draw(1);
+  assert(!memcmp(vram, ppu->vram, sizeof vram) && !memcmp(cgram, ppu->cgram, sizeof cgram));
+  int line = 0;
+  while (line < 200 && !At(0, 48 + 3 - 40, line)) line++;
+  assert(line > 30 && line < 45);
+  assert(Red(At(0, 11, line)) == 20 && Red(At(1, 11, line)) == 26 && Red(At(1, 12, line)) == 18);
+  assert(Red(At(1, 256 + 8 + 3 - 40, line)) == 26 && Red(At(1, 256 + 8 + 4 - 40, line)) == 18);
+  moved = 0;
+  for (int i = 0; i < 256 * 224; i++) moved += picture[0][i] != picture[1][i];
+  assert(moved == 4);
+  ppu->vram[1 * 8 + 3] = 0x0008;                         /* the left dot goes */
+  Draw(1);
+  assert(!At(1, 11, line) && Red(At(1, 12, line)) == 18);
+  ppu->vram[1 * 8 + 3] = 0x0018;
+  static const uint16_t faded[4] = { 0, 10, 5, 2 };      /* half as bright: half the change */
+  memcpy(&ppu->cgram[4 * 4], faded, sizeof faded);
+  Draw(1);
+  assert(Red(At(1, 11, line)) == 13 && Red(At(1, 12, line)) == 9);
+  memcpy(&ppu->cgram[4 * 4], text, sizeof text);
+  ppu->bgmode = 0;                                       /* only Mode 1 */
+  memcpy(&ppu->cgram[64 + 4 * 4], text, sizeof text);
+  Draw(1);
+  assert(Red(At(1, 11, line)) == 20);
+  ppu->bgmode = 9;
+  SnesSpriteArtBind(NULL, ppu);
+  Draw(1);
+  assert(!ppu->textArt && !memcmp(picture[0], picture[1], sizeof picture[0]));
+  SnesSpriteArtDestroy(art);
   puts("sprite art: ok");
   return 0;
 }

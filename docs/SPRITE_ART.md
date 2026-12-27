@@ -16,6 +16,12 @@ player adds. It works in every background mode but 7, whose maps have their own
   tilemaps are searched once a picture; only a picture that shows one pays for it. A dot
   whose colour number doesn't agree with the map, because a layer policy moved it, stays
   as it is.
+- **The text layer.** Titles type messages into Mode 1's third layer, so there is no
+  end to its tiles. Its art is a list of rules instead: the change to a dot by the colour
+  numbers of the 12 dots around it, or the 8, the 4, or by its own, the closest rule the
+  file has. The dots are read from the layer itself, at the place each one was drawn
+  from, so a layer the renderer moved keeps its art. A mosaic shows none. The change is
+  scaled as a sprite's is, line by line, since titles shade this layer down the screen.
 - **The rest stays the guest's.** Palette numbers, priority, windows, colour math and
   brightness are the sprite's own. Guest state is read, never written, and without a
   file the renderer takes its usual path.

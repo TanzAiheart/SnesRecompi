@@ -17,6 +17,12 @@
  *             pieces: s16 x, y; u8 size, slot, flip (1 x, 2 y), 0; u64 hash
  *             u16 change[h][w]: three signed 5-bit steps, red lowest;
  *             0x8000 where the art has a dot
+ *   then, if there is art for the text layer (Mode 1's third):
+ *   "SNESTXT1", u16 colour[8][4], u32 rules[4]
+ *   rules: u64 key, u16 change, in four lists: by a dot and the 12 around it,
+ *          the 8, the 4, and by the dot alone; each in order of key. A key
+ *          takes the dots' colour numbers (0 to 31; 0 where the layer is
+ *          clear) in the order of kAround: key = key * 0x100000001b3 ^ number
  *   and, in a pack, its menu (docs/SPRITE_ART.md)
  */
 #ifndef SNES_SPRITE_ART_H

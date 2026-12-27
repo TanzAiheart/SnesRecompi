@@ -407,6 +407,12 @@ struct Ppu {
   const uint16_t *tileArt;
   const uint16_t (*tileArtColors)[64];
   int tileArtLine;
+  /* And for the text layer, Mode 1's third: the colour of one of its dots by
+   * its place on the layer. PpuDrawBackground_2bpp notes the places; the row is
+   * -1 on a line that has none. objectArtFrame sets textArt. */
+  uint16_t (*textArt)(void *context, const struct Ppu *ppu, uint16_t pixel, unsigned x, unsigned y);
+  int textArtRow;
+  uint16_t textArtX[kPpuBufWidth];
   /* Per-source isolated priority pixels for generic host-overlay captures. */
   PpuPixelPrioBufs overlayBuffers[kPpuOverlaySource_Count];
   PpuOverlayCapture overlayCaptures[kPpuOverlaySource_Count];
@@ -487,6 +493,8 @@ uint16_t PpuTileArtColor(const Ppu *ppu, uint16_t pixel, size_t x);
 static inline uint16_t PpuPixelColor(const Ppu *ppu, uint16_t pixel, size_t x) {
   unsigned layer=(pixel>>8)&15;
   if (ppu->tileArt && layer<2) return PpuTileArtColor(ppu, pixel, x);
+  if (ppu->textArt && layer==2 && ppu->textArtRow>=0)
+    return ppu->textArt(ppu->objectArtContext, ppu, pixel, ppu->textArtX[x], (unsigned)ppu->textArtRow);
   if ((ppu->extraObjectCount || ppu->objectArt) && (layer==4 || layer==6) &&
       (ppu->objectColors[x]&0x8000)) return ppu->objectColors[x]&0x7fff;
   return ppu->cgram[pixel&255];

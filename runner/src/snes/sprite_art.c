@@ -16,6 +16,8 @@ typedef struct Drawing {
 } Drawing;
 typedef struct Entry { uint64_t hash; uint32_t drawing; uint16_t piece; } Entry;
 
+typedef struct Rule { uint64_t key; uint16_t change; } Rule;
+
 /* A sprite as the guest has it this frame. */
 typedef struct Live {
   int x, y, size;
@@ -44,6 +46,13 @@ struct SnesSpriteArt {
   struct { uint32_t key; int gain[3]; } gains[64];
   unsigned count_shown, count_art;
   int strength; /* / 256 */
+  /* The text layer's rules, and its rows as colour numbers, made when asked for. */
+  Rule *rules;
+  uint32_t rule_count[4];
+  uint16_t text_palette[8][4];
+  struct { uint16_t live[3]; bool set; int gain[3]; } text_gains[8];
+  uint32_t frame, row_frame[512], row_from[512];
+  uint8_t rows[512][512];
 };
 
 static unsigned U16(const uint8_t *p) { return p[0] | (unsigned)p[1] << 8; }
@@ -69,6 +78,25 @@ uint64_t SnesSpriteArtHash(const uint16_t *vram, unsigned page, unsigned tile, u
       }
     }
   return any ? h : 0;
+}
+
+/* The text layer's part, which ends the art. */
+static bool Rules(SnesSpriteArt *art, const uint8_t *p, const uint8_t *end) {
+  if (art->rules) return true;
+  if (end - p < 88 || memcmp(p, "SNESTXT1", 8)) return false;
+  uint64_t count = 0;
+  p += 8;
+  for (int i = 0; i < 32; i++, p += 2) art->text_palette[i >> 2][i & 3] = (uint16_t)U16(p);
+  for (int i = 0; i < 4; i++, p += 4) count += art->rule_count[i] = U32(p);
+  if (!count || (uint64_t)(end - p) != count * 10) return false;
+  if (!(art->rules = malloc((size_t)count * sizeof(*art->rules)))) return false;
+  Rule *r = art->rules;
+  for (int list = 0; list < 4; list++)
+    for (uint32_t i = 0; i < art->rule_count[list]; i++, r++, p += 10) {
+      *r = (Rule){ U32(p) | (uint64_t)U32(p + 4) << 32, (uint16_t)U16(p + 8) };
+      if (i && r[-1].key >= r->key) return false;
+    }
+  return true;
 }
 
 static bool Read(SnesSpriteArt *art, size_t size) {
@@ -124,7 +152,7 @@ static bool Read(SnesSpriteArt *art, size_t size) {
       d->change = p;
       p += 2u * d->w * d->h;
     }
-    if (p != end) return false;
+    if (p != end && !Rules(art, p, end)) return false;
     if (!pass) {
       art->piece_count = at;
       art->pieces = malloc(at * sizeof(*art->pieces));
@@ -170,7 +198,7 @@ SnesSpriteArt *SnesSpriteArtLoad(const char *path) {
 
 void SnesSpriteArtDestroy(SnesSpriteArt *art) {
   if (!art) return;
-  free(art->tiles); free(art->index); free(art->pieces); free(art->drawings); free(art->palettes);
+  free(art->rules); free(art->tiles); free(art->index); free(art->pieces); free(art->drawings); free(art->palettes);
   free(art->file); free(art);
 }
 
@@ -374,6 +402,73 @@ static void Tiles(SnesSpriteArt *art, Ppu *ppu) {
   ppu->tileArt = art->tile_art;
 }
 
+/* A row of the text layer: palette * 4 + dot, 0 where it is clear. */
+static const uint8_t *Row(SnesSpriteArt *art, const Ppu *ppu, unsigned y) {
+  y &= 511;
+  uint8_t *out = art->rows[y];
+  const uint32_t from = ppu->bgXsc[2] | (uint32_t)PPU_bgTileAdr(ppu, 2) << 8;
+  if (art->row_frame[y] == art->frame && art->row_from[y] == from) return out;
+  art->row_frame[y] = art->frame;
+  art->row_from[y] = from;
+  unsigned map = PPU_bgTilemapAdr(ppu, 2) + ((y >> 3 & 31) << 5);
+  if ((y & 256) && PPU_bgTilemapHigher(ppu, 2)) map += PPU_bgTilemapWider(ppu, 2) ? 0x800 : 0x400;
+  for (unsigned c = 0; c < 64; c++, out += 8) {
+    const unsigned word = ppu->vram[(map + (c & 31) + (c > 31 && PPU_bgTilemapWider(ppu, 2) ? 0x400 : 0)) & 0x7fff];
+    const unsigned bits = ppu->vram[(PPU_bgTileAdr(ppu, 2) + (word & 0x3ff) * 8 + (word & 0x8000 ? 7 - (y & 7) : y & 7)) & 0x7fff];
+    for (unsigned x = 0; x < 8; x++) {
+      const unsigned at = word & 0x4000 ? x : 7 - x, dot = (bits >> at & 1) | (bits >> (at + 7) & 2);
+      out[x] = (uint8_t)(dot ? (word >> 8 & 0x1c) | dot : 0);
+    }
+  }
+  return art->rows[y];
+}
+
+static const int *TextGain(SnesSpriteArt *art, const Ppu *ppu, unsigned palette) {
+  const uint16_t *live = &ppu->cgram[palette * 4 + 1], *own = &art->text_palette[palette][1];
+  if (art->text_gains[palette].set && !memcmp(art->text_gains[palette].live, live, 6))
+    return art->text_gains[palette].gain;
+  memcpy(art->text_gains[palette].live, live, 6);
+  art->text_gains[palette].set = true;
+  for (int i = 0; i < 3; i++) {
+    int sa = 0, sb = 0, aa = 0, ab = 0;
+    for (int c = 0; c < 3; c++) {
+      const int x = Channel(own[c], i), y = Channel(live[c], i);
+      sa += x; sb += y; aa += x * x; ab += x * y;
+    }
+    const int var = 3 * aa - sa * sa, cov = 3 * ab - sa * sb, gain = var > 0 && cov > 0 ? cov * 256 / var : 0;
+    art->text_gains[palette].gain[i] = (gain > 288 ? 288 : gain) * art->strength / 256;
+  }
+  return art->text_gains[palette].gain;
+}
+
+/* The text layer is typed as the title goes, so its art goes by a dot's
+ * surroundings, the closest rule there is, instead of by whole tiles. */
+static uint16_t Text(void *context, const Ppu *ppu, uint16_t pixel, unsigned x, unsigned y) {
+  static const int8_t kAround[13][2] = { { 0, 0 }, { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 },
+    { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 }, { 0, -2 }, { 0, 2 }, { -2, 0 }, { 2, 0 } };
+  static const uint8_t kEnd[4] = { 13, 9, 5, 1 };
+  SnesSpriteArt *art = context;
+  const uint16_t color = ppu->cgram[pixel & 255];
+  const uint8_t *rows[5];
+  for (int i = 0; i < 5; i++) rows[i] = Row(art, ppu, y + (unsigned)i - 2);
+  uint64_t keys[4], key = 0;
+  for (int i = 0, list = 3; i < 13; i++) {
+    key = key * 0x100000001b3u ^ rows[kAround[i][1] + 2][(x + (unsigned)kAround[i][0]) & 511];
+    if (i + 1 == kEnd[list]) keys[list--] = key;
+  }
+  const Rule *r = art->rules;
+  for (int list = 0; list < 4; r += art->rule_count[list++]) {
+    uint32_t lo = 0, hi = art->rule_count[list];
+    while (lo < hi) {
+      const uint32_t mid = (lo + hi) / 2;
+      if (r[mid].key < keys[list]) lo = mid + 1; else hi = mid;
+    }
+    if (lo < art->rule_count[list] && r[lo].key == keys[list])
+      return Changed(color, r[lo].change, TextGain(art, ppu, pixel >> 2 & 7)) & 0x7fff;
+  }
+  return color;
+}
+
 static void Frame(void *context, Ppu *ppu) {
   SnesSpriteArt *art = context;
   memset(art->shown, 0, sizeof(art->shown));
@@ -381,6 +476,9 @@ static void Frame(void *context, Ppu *ppu) {
   memset(art->gains, 0, sizeof(art->gains));
   art->count_shown = art->count_art = 0;
   ppu->tileArt = NULL;
+  ppu->textArt = art->rules ? Text : NULL;
+  art->frame++;
+  memset(art->text_gains, 0, sizeof(art->text_gains));
   /* A Mode 7 map's sprites have their own art (mode7_art.h). */
   if (PPU_mode(ppu) == 7 || PPU_objInterlace(ppu)) return;
   Tiles(art, ppu);
@@ -433,4 +531,5 @@ void SnesSpriteArtBind(SnesSpriteArt *art, Ppu *ppu) {
   ppu->objectArtFrame = art ? Frame : NULL;
   ppu->objectArtContext = art;
   ppu->tileArt = NULL;
+  ppu->textArt = NULL;
 }

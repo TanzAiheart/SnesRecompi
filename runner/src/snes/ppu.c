@@ -2280,6 +2280,8 @@ static void PpuDrawBackground_2bpp(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y, b
     PpuApplyMarginGap(ppu, layer, &win, ws_bias);
   }
   y += ppu->vScroll[layer];
+  const bool text_art = ppu->textArt && layer == 2 && PPU_mode(ppu) == 1;
+  if (text_art) ppu->textArtRow = (int)(y & 511);
   int sc_offs = PPU_bgTilemapAdr(ppu, layer) + (((y >> 3) & 0x1f) << 5);
   if ((y & 0x100) && PPU_bgTilemapHigher(ppu, layer))
     sc_offs += PPU_bgTilemapWider(ppu, layer) ? 0x800 : 0x400;
@@ -2297,6 +2299,9 @@ static void PpuDrawBackground_2bpp(Ppu *ppu, PpuPixelPrioBufs *dstbuf, uint y, b
     uint x = win.edges[windex] + ppu->hScroll[layer] + ws_bias[windex];
     uint w = win.edges[windex + 1] - win.edges[windex];
     PpuZbufType *dstz = dstbuf->data + win.edges[windex] + kPpuLineBorder;
+    if (text_art)
+      for (uint i = 0; i < w; i++)
+        ppu->textArtX[win.edges[windex] + kPpuLineBorder + i] = (uint16)((x + i) & 511);
     const uint16 *tp = tps[x >> 8 & 1] + ((x >> 3) & 0x1f);
     const uint16 *tp_last = tps[x >> 8 & 1] + 31;
     const uint16 *tp_next = tps[(x >> 8 & 1) ^ 1];
@@ -3150,6 +3155,7 @@ static NOINLINE void PpuDrawHiresSubDots(Ppu *ppu, uint y,
 
 static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
   ppu->tileArtLine = (int)y;
+  ppu->textArtRow = -1;
   const bool hires = ppu->hiresBuffer && PPU_pseudoHires(ppu) && y <= 240;
   if (hires) {
     ppu->hiresLines[y == 240 ? 0 : y] = 1;
