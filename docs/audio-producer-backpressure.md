@@ -20,6 +20,27 @@ handles SDL2 tick wrap. On timeout, subsequent checkpoints return immediately
 until the native FIFO read cursor changes or occupancy falls below the threshold.
 This covers repeated port writes without charging each word another stall budget.
 
+## A device that plays too slowly
+
+A device that keeps consuming, only slower than the rate it was opened at,
+never trips the stall budget: the queue stays full and the device would set the
+game's speed. The desktop host therefore measures the device
+(`SnesHostAudioDevice` in `host_clock.h`): the frames it asks for against the
+wall clock, in windows of two seconds.
+
+- One window under 97%: the game is no longer held for the queue. What the
+  device cannot play is dropped, so the sound may click until the next step.
+- Three windows in a row more than 1% off that agree with each other: the sound is resampled to the
+  device's real rate (`RtlSetAudioOutputRate`), after one short silence. The
+  queue is steady again and the game may be held as usual. It is undone the
+  same way when the device recovers.
+
+The session log names both steps with the device's speed and the queue size.
+The heartbeat line, about once a minute, always shows `audio-device=` (its
+measured speed) and `audio-wait=` (how long the game waited for it since the
+last one). To try it: `SDL_AUDIODRIVER=dummy` with
+`SDL_AUDIO_DUMMY_TIMESCALE=1.2` (SDL3).
+
 ## Integrating another host
 
 1. During host initialization, register a callback with

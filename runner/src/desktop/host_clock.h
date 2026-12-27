@@ -318,6 +318,38 @@ bool snes_host_aligned_fallback_note(SnesHostAlignedFallback *f, double now,
                                      double expected_period);
 
 
+/* The speed an audio device really plays at. The game may not run further
+ * ahead than the sound queue allows, so a device that takes frames slower than
+ * the rate it was opened at would slow the whole game to its own speed. This
+ * compares the frames the device asks for with the wall clock, in back-to-back
+ * windows (a device asks in blocks, so one window can be a block short and the
+ * next a block over). `hold` says whether the game may still be held for the
+ * queue: no, from the first window under MIN_SPEED. After WINDOWS windows in a
+ * row that agree, `speed` changes and the caller resamples the sound to
+ * nominal * speed. A device that is too fast only starves the queue, which
+ * delivery handles, so speed never exceeds 1. */
+#define SNES_HOST_AUDIO_DEVICE_WINDOW 2.0
+#define SNES_HOST_AUDIO_DEVICE_WINDOWS 3
+#define SNES_HOST_AUDIO_DEVICE_SLACK 0.01
+#define SNES_HOST_AUDIO_DEVICE_AGREE 0.02
+#define SNES_HOST_AUDIO_DEVICE_MIN_SPEED 0.97
+#define SNES_HOST_AUDIO_DEVICE_SLOWEST 0.25
+typedef struct SnesHostAudioDevice {
+  double nominal;              /* the rate the device was opened at, Hz */
+  double speed;                /* in use for resampling, 1 = nominal */
+  double measured;             /* of the last full window, 0 none yet */
+  bool hold;
+  double window_at, last_at;   /* 0: no window is open */
+  double frames;               /* asked for since window_at */
+  double sum;                  /* of the windows that agree so far */
+  int run;                     /* how many; negative when slower than `speed` */
+} SnesHostAudioDevice;
+void snes_host_audio_device_reset(SnesHostAudioDevice *d, double nominal);
+/* The device asked for `frames` at `now`. A gap over 0.25 s and four blocks (a
+ * paused device) starts the measurement over. Returns true when `speed`
+ * changed. */
+bool snes_host_audio_device_note(SnesHostAudioDevice *d, double now, int frames);
+
 /* ---- Automatic frame delay ([General] AutoFrameDelay) ---------------------
  *
  * With vsync pacing the game, a present returns at a vblank, the next frame

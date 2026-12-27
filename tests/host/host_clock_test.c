@@ -897,6 +897,54 @@ int main(void) {
     assert(f.until > 0 && isfinite(f.until));
   }
 
+  /* An audio device slower than it says: the game is let go after one window,
+   * the sound is resampled after three. */
+  {
+    const int blocks[] = { 441, 2048 };
+    for (int b = 0; b < 2; ++b) {
+      const int block = blocks[b];
+      const double step = block / 44100.0;
+      SnesHostAudioDevice d;
+      double t = 10;
+      snes_host_audio_device_reset(&d, 44100);
+      /* An hour at nominal speed, 0.4% off, with 3 ms of callback jitter. */
+      for (int i = 0; i * step < 3600; ++i) {
+        t += step * 1.004;
+        assert(!snes_host_audio_device_note(&d, t + (i % 7) * 0.0005, block));
+        assert(d.hold && d.speed == 1.0);
+      }
+      const double slow_at = t;
+      double released = 0, corrected = 0;
+      while (!corrected && t < slow_at + 20) {
+        t += step * 1.2;
+        if (snes_host_audio_device_note(&d, t, block)) corrected = t - slow_at;
+        if (!d.hold && !released) released = t - slow_at;
+      }
+      printf("audio device: block %d, let go after %.2f s, resampled after %.2f s at %.4f\n",
+             block, released, corrected, d.speed);
+      assert(released > 0 && released < 4.3 && corrected > 5 && corrected < 8.5);
+      assert(fabs(d.speed - 1 / 1.2) < 0.01 && d.hold);
+      for (int i = 0; i * step < 600; ++i) {
+        t += step * 1.2;
+        assert(!snes_host_audio_device_note(&d, t, block) && d.hold);
+      }
+      /* A pause is not a slow device. */
+      t += 5;
+      assert(!snes_host_audio_device_note(&d, t, block) && d.hold);
+      /* Back to nominal: the correction is undone. */
+      int changes = 0;
+      for (int i = 0; i * step < 60; ++i)
+        changes += snes_host_audio_device_note(&d, t += step, block);
+      assert(changes == 1 && d.speed == 1.0 && d.hold);
+      /* A fast device changes nothing. */
+      for (int i = 0; i * step < 60; ++i)
+        assert(!snes_host_audio_device_note(&d, t += step * 0.8, block) && d.hold);
+      /* Far too slow: never resampled past the floor, and never held. */
+      for (int i = 0; i * step < 60; ++i) snes_host_audio_device_note(&d, t += step * 3.9 * 2, block);
+      assert(d.speed >= SNES_HOST_AUDIO_DEVICE_SLOWEST);
+    }
+  }
+
   puts("host_clock: all checks passed");
   return 0;
 }

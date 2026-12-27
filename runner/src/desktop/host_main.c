@@ -6228,6 +6228,10 @@ static _Thread_local uint32_t g_audio_stalled_read;
  * frozen, and only host streams are mixed. Protected by g_audio_mutex. */
 static bool g_audio_host_only;
 static unsigned g_audio_host_only_blocks;  /* blocks mixed so; same mutex */
+/* How fast the device really plays; g_audio_mutex. A slow one must not set
+ * the game's speed (host_clock.h). */
+static SnesHostAudioDevice g_audio_clock = { .hold = true };
+static uint32_t g_audio_held_ms;   /* the game waited for the device, producer thread */
 /* 128 ms of natives queued for the device (DSP FIFO plus delivery bridge). */
 #define HOST_AUDIO_HIGH_WATER 4096u
 #if SNESRECOMP_SDL3
@@ -6266,7 +6270,9 @@ static void HostWaitForAudioProducer(void) {
     RtlApuLock();
     uint32_t queued = RtlAudioQueuedNatives();
     uint32_t read = g_snes->apu->dsp->sampleRead;
+    const bool hold = g_audio_clock.hold;
     RtlApuUnlock();
+    if (!hold) return;   /* the ring drops what a too slow device cannot play */
     if (queued <= HOST_AUDIO_HIGH_WATER) {
       g_audio_consumer_stalled = false;
       return;
@@ -6284,7 +6290,9 @@ static void HostWaitForAudioProducer(void) {
     FrameTiming *timing = g_frame_timing_thread_owner;
     const double wait_start = timing ? MonotonicSeconds() : 0;
 #endif
+    const uint32_t held = (uint32_t)SDL_GetTicks();
     SDL_Delay(1);
+    g_audio_held_ms += (uint32_t)SDL_GetTicks() - held;
 #if SNESRECOMP_PRIVATE_REVIEW
     if (timing) {
       timing->audio_producer_wait += MonotonicSeconds() - wait_start;
@@ -6308,6 +6316,11 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
   SDL_memset(stream + (size_t)frames * 2 * sizeof(int16), 0,
              (size_t)len - (size_t)frames * 2 * sizeof(int16));
   RtlApuLock();
+  const bool held = g_audio_clock.hold;
+  const bool resample = snes_host_audio_device_note(&g_audio_clock, MonotonicSeconds(), frames);
+  if (resample) RtlSetAudioOutputRate((int)(g_audio_clock.nominal * g_audio_clock.speed + 0.5));
+  const SnesHostAudioDevice clock = g_audio_clock;
+  const uint32_t queued = resample || held != clock.hold ? RtlAudioQueuedNatives() : 0;
   if (g_audio_host_only) {
     /* The guest is frozen: leave its ring and the delivery bridge untouched. */
     ++g_audio_host_only_blocks;
@@ -6318,6 +6331,17 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
     RtlRenderAudio(samples, frames, 2);
   }
   RtlApuUnlock();
+  if (resample)
+    host_report_breadcrumb("audio: the device plays at %.1f%% of its %.0f Hz, sound resampled "
+                           "to %.1f%% (queue %u)", clock.measured * 100, clock.nominal,
+                           clock.speed * 100, queued);
+  else if (held && !clock.hold) {
+    static unsigned told;   /* audio thread only; an unsteady device can do this often */
+    if (told++ < 5)
+      host_report_breadcrumb("audio: the device plays at %.1f%% of its %.0f Hz, the game no "
+                             "longer waits for it (queue %u)", clock.measured * 100,
+                             clock.nominal, queued);
+  }
   const int volume = g_sdl_audio_mixer_volume;
   if (volume < SNESRECOMP_SDL_MIX_MAXVOLUME) {
     for (int i = 0; i < frames * 2; ++i)
@@ -9199,6 +9223,9 @@ error_reading:;
       /* The SPC's native rate is 32040 Hz (1.024 MHz / 32), not 32000.
        * recomp-audio-core converts onto the device rate and cannot infer it. */
       RtlSetAudioOutputRate(have.freq);
+      RtlApuLock();
+      snes_host_audio_device_reset(&g_audio_clock, have.freq);
+      RtlApuUnlock();
       audio_output_rate = have.freq;
       /* Music packs: a slow disk must not hold up the callback or the game.
        * Capture mode has no device and keeps its repeatable reads. */
@@ -10156,10 +10183,19 @@ error_reading:;
       static uint64_t last_underruns;
       AudioTraceStats audio;
       audio_trace_get_stats(&audio);
-      host_report_breadcrumb("heartbeat: frame=%u underruns=%llu (+%llu)", frameCtr,
+      /* Beside them: the device's real speed (0: not measured) and how long
+       * the game waited for it since the last line. */
+      static uint32_t last_held;
+      RtlApuLock();
+      const double device_speed = g_audio_clock.measured;
+      RtlApuUnlock();
+      host_report_breadcrumb("heartbeat: frame=%u underruns=%llu (+%llu) audio-device=%.1f%% "
+                             "audio-wait=%ums", frameCtr,
                              (unsigned long long)audio.output_underflows,
-                             (unsigned long long)(audio.output_underflows - last_underruns));
+                             (unsigned long long)(audio.output_underflows - last_underruns),
+                             device_speed * 100, g_audio_held_ms - last_held);
       last_underruns = audio.output_underflows;
+      last_held = g_audio_held_ms;
     }
     if (g_turbo && !prepare_frame) {
       double now = MonotonicSeconds();
