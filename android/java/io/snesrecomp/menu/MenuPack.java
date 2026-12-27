@@ -23,8 +23,10 @@ public final class MenuPack {
 
     static final class Setting {
         final String key, name;
+        /** The title does it, not the engine's Mode 7 renderer. */
+        final boolean own;
         final List<Choice> choices = new ArrayList<>();
-        Setting(String key, String name) { this.key = key; this.name = name; }
+        Setting(String key, String name, boolean own) { this.key = key; this.name = name; this.own = own; }
 
         /** The place of the choice with this id; the first when there is none. */
         int find(int id) {
@@ -63,15 +65,19 @@ public final class MenuPack {
         }
     }
 
-    /** "setting, key, name", then its choices: "id, value, name, help"; tabs between. */
+    /** "setting, key, name", then its choices: "id, value, name, help"; tabs between.
+     *  "own" for "setting": for the title itself. Those stand first in the pack, where
+     *  menus from before them skip the choices, and last in the menu. */
     private void parse(String text) {
         for (String line : text.split("\n")) {
             String[] f = line.split("\t", -1);
-            if (f.length == 3 && f[0].equals("setting")) settings.add(new Setting(f[1], f[2]));
+            if (f.length == 3 && (f[0].equals("setting") || f[0].equals("own")))
+                settings.add(new Setting(f[1], f[2], f[0].equals("own")));
             else if (f.length == 4 && !settings.isEmpty())
                 settings.get(settings.size() - 1).choices.add(
                         new Choice(Integer.parseInt(f[0]), Integer.decode(f[1]), f[2], f[3]));
         }
         settings.removeIf(s -> s.choices.isEmpty());
+        settings.sort((a, b) -> Boolean.compare(a.own, b.own));
     }
 }

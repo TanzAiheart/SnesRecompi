@@ -54,6 +54,11 @@ from `pack()`. The Display tab then has the settings that are in the pack, and e
 one changed last at the bottom. The app itself has none of their names or choices
 (`docs/GPU_HD_MODE7.md`).
 
+A setting whose line starts with `own` instead of `setting` is for the port itself:
+`packSetting(key, value)` gets the choice, at the start and after each change. Its values are
+not part of the renderer's look. `own` settings stand first in the pack, where menus from
+before them skip the choices, and last in the menu.
+
 A port that plays an MSU-1 music pack returns true from `hasMusicPack()` once one is
 installed. The Audio tab then offers **Music: MSU-1 / Original**, which calls
 `SnesDesktopHostGame.choose_music`.

@@ -61,6 +61,8 @@ public class GameMenu extends View {
         /** The player's pack, whose settings join the Display tab (MenuPack), or
          *  null. Without it there is no trace of them here. */
         default File pack() { return null; }
+        /** The choice of a setting the pack has for the title itself ("own"). */
+        default void packSetting(String key, int value) { }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -262,14 +264,17 @@ public class GameMenu extends View {
 
     private void applyPack() {
         int value = 0;
-        if (pack != null) for (MenuPack.Setting s : pack.settings) value |= chosen(s).value;
+        if (pack != null) for (MenuPack.Setting s : pack.settings) {
+            if (s.own) host.packSetting(s.key, chosen(s).value);
+            else value |= chosen(s).value;
+        }
         if (value == 0 && !packOn) return;
         packOn = value != 0;
         engine.await(engine.post(MODE7, value, packOn ? host.pack().getPath() : null), ok -> {
             if (ok || !packOn) return;
             engine.say("The pack's looks don't run on this phone");
             SharedPreferences.Editor e = prefs.edit();
-            for (MenuPack.Setting s : pack.settings) e.remove(s.key);
+            for (MenuPack.Setting s : pack.settings) if (!s.own) e.remove(s.key);
             e.apply();
             applyPack();
             invalidate();
