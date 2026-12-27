@@ -522,6 +522,8 @@ set(SNESRECOMP_RUNNER_SOURCES
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_runahead.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_savestate_menu.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_overlay_panel.c
+    ${SNESRECOMP_RUNNER_ROOT}/src/snes_report_panel.c
+    ${SNESRECOMP_RUNNER_ROOT}/src/problem_report.c
     ${SNESRECOMP_RUNNER_ROOT}/src/snes_hud.c
     # The facade supplies offline stubs unless this target enables netplay.
     # Shared menus must link even without snesrecomp_enable_recomp_net().
@@ -1466,6 +1468,7 @@ function(snesrecomp_target_desktop_host target)
     target_sources(${target} PRIVATE
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/host_main.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/content_prepare.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/controls_panel.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/sram_autosave.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/host_clock.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/startup.c
@@ -1492,6 +1495,7 @@ function(snesrecomp_target_desktop_host target)
     endif()
     if(ANDROID)
         target_sources(${target} PRIVATE
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_share.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_menu.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)

@@ -732,14 +732,13 @@ static void CaptureBackBuffer(int width, int height, uint32_t frame) {
 }
 
 /* The plain program's wrap mode on the picture texture (g_texture; the HD
- * images keep their own): GL's default (REPEAT), which is what it samples
- * before any preset ran. A GLSL preset sets its own on the same texture
- * (CLAMP_TO_BORDER by default), and it stayed: after a preset was dropped,
- * or beside a preset baseline in the split preview, the linear-filtered
- * plain picture then read the border along its edges instead. */
+ * images keep their own). Linear filtering reads half a texel past the
+ * picture along its edges: GL's default (REPEAT) mixed the opposite edge in
+ * there, and what a GLSL preset left on the same texture (CLAMP_TO_BORDER by
+ * default) mixed in black. Set at every draw for that reason. */
 static void SetPlainWrap(void) {
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
 /* ---- split preview: baseline left, live right (present_preview.h) ----
@@ -786,7 +785,7 @@ static void DrawPreviewBaseline(const GlTextureWithSize *image, bool enhanced,
       if (glsl) {
         /* The last pass reads the filter setting; the baseline has its own. */
         g_config.linear_filtering = g_base.linear;
-        GlTextureWithSize input = *image;   /* history rotates the caller's copy */
+        GlTextureWithSize input = *image;
         GlslShader_RenderClipped(glsl, &input, vp->x, vp->y, w, h, clip);
         g_config.linear_filtering = live_linear;
       } else {
@@ -888,7 +887,7 @@ static void OpenGLRenderer_EndDraw(void) {
     glBindTexture(GL_TEXTURE_2D, image.gl_texture);
   }
 
-  const GlTextureWithSize preview_image = image;   /* the GLSL path may rotate `image` */
+  const GlTextureWithSize preview_image = image;
   if (SnesSlang_Active() &&
       SnesSlang_Render(image.gl_texture, image.width, image.height,
                        viewport.x, viewport.y, viewport.width, viewport.height)) {

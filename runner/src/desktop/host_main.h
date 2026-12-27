@@ -115,6 +115,19 @@ typedef struct SnesHostObservation {
   const struct SnesHdGpuStats *hd_gpu;
 } SnesHostObservation;
 
+struct SnesReport;
+typedef struct SnesProblemReportTitle {
+  /* Finishes "Send this one file to ...": a name and a place, in plain
+   * words. NULL: "the person who made this version". */
+  const char *send_to;
+  /* Adds the title's own facts (snes_report_add_text, problem_report.h). */
+  void (*extra)(struct SnesReport *report);
+  /* Replaces the last sentence of the "Report saved" page, which asks for
+   * the file to be sent privately. Up to about 200 characters. NULL keeps
+   * it. What the zip holds is always said before it. */
+  const char *note;
+} SnesProblemReportTitle;
+
 typedef struct SnesDesktopHostGame {
   /* ── Identity ─────────────────────────────────────────────────────────── */
   const char *display_name;      /* "Super Metroid" (report header, launcher) */
@@ -409,7 +422,9 @@ typedef struct SnesDesktopHostGame {
    * own present-return times) instead of the dispatch time. A present that
    * would land on a refresh that already has one waits instead. Turbo,
    * unpaced, DisableFrameDelay, netplay, capture, dummy video and the
-   * software renderer keep the timer-paced decoupled path. NULL or zero:
+   * software renderer keep the timer-paced decoupled path, and so does a
+   * display whose wait slows the game: the host sees that by itself and lets
+   * the timer pace instead. NULL or zero:
    * the timer-paced path at swap interval 0, exactly as before. */
   int (*presentation_vsync)(void);
 
@@ -493,6 +508,16 @@ typedef struct SnesDesktopHostGame {
   /* Nonzero: the settings menu offers SMOOTHING ([Graphics] LinearFiltering,
    * snesrecomp_desktop_set_smoothing). */
   int smoothing_supported;
+  /* Non-NULL: "Report a problem" (docs/PROBLEM_REPORTS.md). A row in the
+   * settings menu and [KeyMap] ReportProblem (default F9) write one zip with
+   * a save state, the last seconds of play and a note, for the player to
+   * send. The host keeps those seconds in memory while [General]
+   * ProblemReports is on, as it is by default. NULL costs nothing. */
+  const struct SnesProblemReportTitle *problem_report;
+  /* The settings menu's Controls page (controls_panel.h): every key and
+   * controller button, changed inside the game. NULL: the page with the
+   * button's own names, which is what most titles want. */
+  const struct SnesControlsTitle *controls;
 } SnesDesktopHostGame;
 
 /* The whole program. Returns the process exit code. */

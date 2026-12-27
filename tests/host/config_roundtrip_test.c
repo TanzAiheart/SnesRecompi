@@ -732,6 +732,48 @@ static void test_state_keys(void) {
         FindCmdForGamepadButton(kGamepadBtn_R1, back) != kKeys_Save + 4, "a pad button loads slot 5");
 }
 
+/* A file without these keys, switched off and back on before a restart: the
+ * second write must undo the first. */
+static void test_off_then_on_in_one_session(void) {
+  ConfigReloadGamepadMap(NULL);   /* each parse adds to the map; a run has one */
+  remove(kPath);
+  ParseConfigFile(kPath);
+  g_config.problem_reports = false;
+  g_config.color_filter_strength = 30;
+  WriteConfigFile(kPath);
+  g_config.problem_reports = true;
+  g_config.color_filter_strength = 70;
+  WriteConfigFile(kPath);
+  ParseConfigFile(kPath);
+  CHECK(g_config.problem_reports, "problem reports stayed off after off, then on");
+  CHECK(g_config.color_filter_strength == 70, "colour filter strength kept its first change");
+}
+
+/* The player kept the old value as a comment, or typed a key twice: the last
+ * live line is the one that counts, so it has to take the new value too. */
+static void test_a_key_that_stands_twice(void) {
+  static const char *const bodies[] = {
+      "[Graphics]\n# Fullscreen = 0\nFullscreen = 1\n[Sound]\n# Volume = 100\nVolume = 40\n",
+      "[Graphics]\nFullscreen = 0\nFullscreen = 1\n[Sound]\nVolume = 100\nVolume = 40\n",
+      "[Graphics]\nVSync = 1\n[Sound]\nVolume = 100\n[Graphics]\nFullscreen = 1\n[Sound]\nVolume = 40\n",
+  };
+  for (int i = 0; i < 3; i++) {
+    write_file(bodies[i]);
+    ParseConfigFile(kPath);
+    CHECK(g_config.fullscreen == 1 && g_config.volume == 40, "file %d: seeded %d %d", i,
+          g_config.fullscreen, g_config.volume);
+    /* The launcher: windowed, volume 70. */
+    g_config.fullscreen = 0;
+    g_config.volume = 70;
+    WriteConfigFile(kPath);
+    ParseConfigFile(kPath);
+    CHECK(g_config.fullscreen == 0, "file %d: Fullscreen set to 0, the next start reads %d", i,
+          g_config.fullscreen);
+    CHECK(g_config.volume == 70, "file %d: Volume set to 70, the next start reads %d", i,
+          g_config.volume);
+  }
+}
+
 int main(void) {
   test_guid_preference_roundtrip();
   ConfigEnableInputActions(1);
@@ -749,9 +791,11 @@ int main(void) {
         "cleared title action did not survive restart");
   test_fullscreen_roundtrip();
   test_player_sources_roundtrip();
+  test_a_key_that_stands_twice();
   test_vsync_tristate();
   test_frame_pacing();
   test_written_from_nothing();
+  test_off_then_on_in_one_session();
   test_video_settings_roundtrip();
   test_multitap_seats_roundtrip();
   test_pad_state_shortcuts();

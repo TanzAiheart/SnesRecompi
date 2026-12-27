@@ -75,6 +75,8 @@ enum {
   /* In-game settings (snes_settings_menu.c), for a host that offers it
    * (SnesDesktopHostGame.settings_menu). Appended like the rest. */
   kKeys_SettingsMenu,
+  /* "Report a problem" (SnesDesktopHostGame.problem_report). */
+  kKeys_ReportProblem,
   kKeys_Total,
 };
 
@@ -168,6 +170,10 @@ typedef struct Config {
    * each frame's time goes, and the same numbers in the log at exit.
    * SNESRECOMP_FRAME_TIME_PANEL overrides. frame_times.h. */
   bool frame_time_panel;
+  /* [General] ProblemReports (default 1): for a host that offers problem
+   * reports, keep the last seconds of play in memory so a report can show
+   * them, and bind the key. docs/PROBLEM_REPORTS.md. */
+  bool problem_reports;
 
   // Boot straight to the game, skipping the GUI launcher, on subsequent runs.
   // Set from the launcher's dashboard checkbox. Force the launcher back with the
@@ -308,6 +314,7 @@ void ConfigUsePresentationDebugDefaults(void);
 void ConfigUseInGameLauncherDefaults(void);
 /* Escape opens the in-game settings (SnesDesktopHostGame.settings_menu). */
 void ConfigUseSettingsMenuDefaults(void);
+void ConfigUseProblemReportDefaults(void);
 void ParseConfigFile(const char *filename);
 /* [Graphics] FramePacing spellings: auto/timer/0, lock/1, vrr/2. Shared with
  * the SNESRECOMP_FRAME_PACING override. Returns false for anything else. */
@@ -322,6 +329,30 @@ void ConfigReloadKeyMap(const char *filename);
 // rebuilt; every scalar setting, EnableGamepadN and the deadzone included,
 // keeps its live value.
 void ConfigReloadGamepadMap(const char *filename);
+
+/* One binding at a time, for the in-game Controls page (controls_panel.h).
+ * The keyboard calls change the command's [KeyMap] line in `filename`, every
+ * other line kept, and read the section again, so the change counts at once;
+ * each returns 1, or 0 when the file could not be written or the binding did
+ * not take. Load and Save hold one key for each of their first slots.
+ *
+ * ConfigKeyOfCmd: the first key a command answers to now; false for none.
+ * ConfigKeyText: "Ctrl+Alt+Shift+Key", as [KeyMap] spells it.
+ * ConfigCmdName: the command's [KeyMap] name, with the slot for Load/Save.
+ * ConfigBindKey: `code` becomes the command's only key (SDLK_UNKNOWN: none).
+ *   The caller frees the key first; one that is still taken changes nothing.
+ * ConfigFreeKey: whatever hotkey has the key loses it; its other keys stay.
+ * ConfigResetKeys: every hotkey line the file has names its default again;
+ *   one with no default (WindowBigger) is left alone.
+ * ConfigWritePadLine: a [GamepadMap] line, written only. The caller reads the
+ *   section again with ConfigReloadGamepadMap, or the title does. */
+bool ConfigKeyOfCmd(int cmd, SDL_Keycode *code, int *mod);
+void ConfigKeyText(SDL_Keycode code, int mod, char *out, size_t size);
+const char *ConfigCmdName(int cmd, char *out, size_t size);
+int ConfigBindKey(const char *filename, int cmd, SDL_Keycode code, int mod);
+int ConfigFreeKey(const char *filename, SDL_Keycode code, int mod);
+int ConfigResetKeys(const char *filename);
+int ConfigWritePadLine(const char *filename, const char *key, const char *value);
 /* True when ParseConfigFile read a [KeyMap] line that carried a former
  * generated default and mapped it to the current one; WriteConfigFile then
  * rewrites that line. The host writes the file once when this is set. */
@@ -419,7 +450,7 @@ typedef struct SnesConfigBinding {
   int (*parse)(void *data, const char *value);
   /* Give a parse its format too. Without one the writer keeps the text parse
    * last took while the value is unchanged, then falls back to a plain number
-   * (with a warning), which parse must be able to read. */
+   * (one line on stderr says so), which parse must be able to read. */
   int (*format)(const void *data, char *out, size_t capacity);
 } SnesConfigBinding;
 void ConfigSetBindings(const SnesConfigBinding *bindings, int count);

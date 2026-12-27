@@ -51,13 +51,32 @@ returns nonzero, and play is paced and real-time, the host:
 
 The host falls back to today's timer-paced decoupled path, at swap interval 0,
 during turbo, `--unpaced`, `DisableFrameDelay`, netplay, capture mode, dummy
-or offscreen video, and on the software renderer. `FramePacing = lock` stays
+or offscreen video, on the software renderer, and when waiting for the display
+[slows the game](#when-waiting-slows-the-game). `FramePacing = lock` stays
 out of force while presentation is decoupled, as before. A title without the
 hook, or returning 0, behaves exactly as before; Super Metroid does not set it.
 
 The log says which path is in force:
 `presentation: vsync-aligned, one present per refresh (display reports 74.973 Hz)`
-or `presentation: timer-paced at swap interval 0 (turbo, unpaced, netplay or this presenter)`.
+or `presentation: timer-paced at swap interval 0 (turbo, unpaced, netplay, this presenter or a slowed game)`.
+
+### When waiting slows the game
+
+Some displays hold each present longer than a game frame. A player's log from
+a Breath of Fire port at 200 Hz shows about 50 frames a second that way, with
+stuttering sound; why that display waits so long is not known. The host
+watches the game's own speed while presents are vsync-aligned
+(`SnesHostAlignedFallback` in `host_clock.h`). Three windows of 30 game frames
+in a row under 95% of full speed, about two seconds, and the timer paces the
+presents instead. The log says `presentation: waiting for the display slowed
+the game to 50.0 frames a second`. The display gets one more try 30 s later,
+in case something else was slow at that moment; if the game slows again within
+a minute of that, the timer stays until the display's rate changes, the window
+goes in or out of fullscreen, or the game is started again.
+
+Lag frames, pauses, menus and single hitches do not count as slow. A title
+that knows its players' fast displays are better off with the timer can still
+return 0 from `presentation_vsync` there, and so spare them the two seconds.
 
 ## Where the scanout time comes from
 

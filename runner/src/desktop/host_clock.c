@@ -288,6 +288,50 @@ bool snes_host_vsync_fallback_note(SnesHostVsyncFallback *f, double now,
   return true;
 }
 
+/* ---- Vsync-aligned presentation: the timer when it costs game speed ------ */
+
+void snes_host_aligned_fallback_reset(SnesHostAlignedFallback *f) {
+  *f = (SnesHostAlignedFallback){0};
+}
+
+void snes_host_aligned_fallback_idle(SnesHostAlignedFallback *f) {
+  f->window_start = f->last = f->expected = 0;
+  f->frames = f->slow_windows = 0;
+}
+
+bool snes_host_aligned_fallback_update(SnesHostAlignedFallback *f, double now) {
+  if (f->until > 0 && now >= f->until) {
+    f->until = 0;
+    f->retried_at = now;
+    snes_host_aligned_fallback_idle(f);
+  }
+  return f->until > 0;
+}
+
+bool snes_host_aligned_fallback_note(SnesHostAlignedFallback *f, double now,
+                                     double expected_period) {
+  if (f->until > 0 || !(expected_period > 0)) return false;
+  if (!(f->last > 0) || now < f->last ||
+      now - f->last > fmax(0.25, 4 * expected_period)) {
+    snes_host_aligned_fallback_idle(f);
+    f->window_start = f->last = now;
+    return false;
+  }
+  f->last = now;
+  f->expected += expected_period;
+  if (++f->frames < SNES_HOST_ALIGNED_WINDOW) return false;
+  f->speed = now > f->window_start ? f->expected / (now - f->window_start) : 1;
+  f->slow_windows = f->speed < SNES_HOST_ALIGNED_MIN_SPEED ? f->slow_windows + 1 : 0;
+  f->window_start = now;
+  f->expected = 0;
+  f->frames = 0;
+  if (f->slow_windows < SNES_HOST_ALIGNED_SLOW_WINDOWS) return false;
+  f->until = f->retried_at > 0 && now - f->retried_at < SNES_HOST_PACING_STABLE
+      ? INFINITY : now + SNES_HOST_ALIGNED_RETRY;
+  snes_host_aligned_fallback_idle(f);
+  return true;
+}
+
 /* ---- Vsync-aligned presentation: the vblank estimator ------------------- */
 
 static bool valid_period(double p) { return isfinite(p) && p >= 1e-3 && p <= 0.1; }

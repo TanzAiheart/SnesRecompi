@@ -85,6 +85,12 @@ typedef struct SnesOverlayPanel {
   /* Nonzero: on the OpenGL presenter the panel is drawn after the shader
    * chain (docs/TITLE_UI_HOOKS.md, "Panels after the shader"). */
   int after_shader;
+  /* Runs each time the panel comes on screen, before its first image. */
+  void (*begin)(void);
+  /* Typed text, UTF-8, a few bytes at a time. Setting it makes the keyboard
+   * a typewriter while the panel is up: letters arrive here, every key
+   * arrives in handle_key, and none of them counts as a pad button. */
+  void (*handle_text)(const char *utf8);
 } SnesOverlayPanel;
 
 #define SNES_OVERLAY_PANEL_MAX 16
@@ -103,6 +109,8 @@ void snes_overlay_panel_open(int id);
 void snes_overlay_panel_close(int id);
 /* The id of the panel on screen, or -1. */
 int snes_overlay_panel_active(void);
+/* A panel was asked for and is not open yet: a paused host must go on to it. */
+int snes_overlay_panel_pending(void);
 
 /* ---- host side (desktop host_main.c, tests) ---------------------------- */
 

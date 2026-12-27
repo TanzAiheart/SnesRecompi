@@ -101,6 +101,11 @@ void ConfigUseInGameLauncherDefaults(void) {
 void ConfigUseSettingsMenuDefaults(void) {
   kDefaultKbdControls[kKeys_SettingsMenu] = _(SDLK_ESCAPE);
 }
+/* F9 collides with nothing in the table above; a key the file gives to
+ * something else stays with that. */
+void ConfigUseProblemReportDefaults(void) {
+  kDefaultKbdControls[kKeys_ReportProblem] = _(SDLK_F9);
+}
 void ConfigUsePresentationDebugDefaults(void) {
 #if SNESRECOMP_DEBUG_RINGS
   kDefaultKbdControls[kKeys_PresentationDebug] = C(SDLK_F5);
@@ -131,7 +136,7 @@ static const KeyNameId kKeyNameId[] = {
   S(SaveStateMenu), S(Rewind), S(Screenshot), S(OpenLauncher),
   S(ToggleVSync), S(ToggleFrameBlend), S(ToggleRunAhead),
   S(PresentationDebug), S(PresentationStepForward), S(PresentationStepBack),
-  S(SettingsMenu),
+  S(SettingsMenu), S(ReportProblem),
 };
 #undef S
 #undef M
@@ -533,7 +538,8 @@ static int GetIniSection(const char *s) {
    * "Invalid .ini section" on every start. A section this core has no
    * business parsing is not a malformed file. */
   if (StringEqualsNoCase(s, "[Video]") ||
-      StringEqualsNoCase(s, "[Emulation]"))
+      StringEqualsNoCase(s, "[Emulation]") ||
+      StringEqualsNoCase(s, "[Messages]"))   /* what the player was already told */
     return 9;
   if (StringEqualsNoCase(s, "[Rewind]"))
     return 10;
@@ -558,6 +564,7 @@ static bool ParseVSync(const char *value, uint8 *result) {
 /* [Graphics] FramePacing, kSnesFramePacing_* in config.h. A config.ini that
  * never had the key stays without it unless the player changes it. */
 static bool s_frame_pacing_key;
+static bool s_problem_reports_key;
 /* [Graphics] ColorFilter / ColorFilterStrength: written back only once a
  * file has them or the player sets them, like FramePacing. */
 static bool s_color_filter_key, s_color_filter_strength_key;
@@ -662,7 +669,7 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       while (*end == ' ' || *end == '\t') ++end;
       bool pad = StringEqualsNoCase(key + 7, "Pad");
       if (errno == ERANGE || end == value || (*end && *end != '#' && *end != ';') ||
-          value_number < 0 || value_number > INT_MAX ||
+          value_number < (pad ? -1 : 0) || value_number > INT_MAX ||   /* pad -1: taken away on purpose */
           (!pad && (value_number > 517 || value_number == 512)) ||
           (pad && !SnesHostPadBindingValid((int)value_number))) return false;
       (pad ? g_config.input_action_pad : g_config.input_action_key)[key[6]-'1'] = (int)value_number;
@@ -856,6 +863,9 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return ParseBool(value, &g_config.auto_frame_delay);
     } else if (StringEqualsNoCase(key, "FrameTimePanel")) {
       return ParseBool(value, &g_config.frame_time_panel);
+    } else if (StringEqualsNoCase(key, "ProblemReports")) {
+      s_problem_reports_key = true;
+      return ParseBool(value, &g_config.problem_reports);
     } else if (StringEqualsNoCase(key, "EnableSnes9xOracle")) {
       return ParseBool(value, &g_config.enable_snes9x_oracle);
     } else if (StringEqualsNoCase(key, "SkipLauncher")) {
@@ -880,7 +890,7 @@ static int s_binding_count;
 typedef struct BindingText {
   char *text;
   unsigned char value[sizeof(double)];
-  bool warned;
+  bool plain, reported; /* saved as a plain number; said so */
 } BindingText;
 static BindingText *s_binding_text; /* s_binding_count of them */
 void ConfigSetBindings(const SnesConfigBinding *bindings, int count) {
@@ -966,11 +976,7 @@ static int FormatExtraConfig(int i,char *out,size_t capacity) {
       n=snprintf(out,capacity,"%s",s_binding_text[i].text);
       return n>=0 && (size_t)n<capacity;
     }
-    if (!s_binding_text[i].warned) {
-      s_binding_text[i].warned=true;
-      fprintf(stderr,"[config] [%s] %s has a parse but no format: saved as a plain number\n",
-              b->section,b->key);
-    }
+    s_binding_text[i].plain=true;
   }
   switch (b->type) {
     case SNES_CONFIG_BOOL: n=snprintf(out,capacity,"%d",*(const bool *)b->data); break;
@@ -983,6 +989,20 @@ static int FormatExtraConfig(int i,char *out,size_t capacity) {
     default: return 0;
   }
   return n>=0 && (size_t)n<capacity;
+}
+
+/* One line for all of them: a title may have dozens, and mean it. */
+static void ReportPlainNumbers(void) {
+  int count=0,first=0;
+  for (int i=0;i<s_binding_count;++i) {
+    BindingText *t=&s_binding_text[i];
+    if (!t->plain || t->reported) continue;
+    t->reported=true;
+    if (!count++) first=i;
+  }
+  if (count)
+    fprintf(stderr,"[config] %d setting(s) with a parse but no format saved as plain numbers"
+            " (first: [%s] %s)\n",count,s_bindings[first].section,s_bindings[first].key);
 }
 
 static bool ParseOneConfigFile(const char *filename, int depth) {
@@ -1032,6 +1052,8 @@ void ParseConfigFile(const char *filename) {
   g_config.vsync = kSnesVSync_On;
   g_config.frame_pacing = kSnesFramePacing_Auto;
   s_frame_pacing_key = false;
+  s_problem_reports_key = false;
+  g_config.problem_reports = true;
   g_config.color_filter[0] = 0;
   g_config.color_filter_strength = 70;
   s_color_filter_key = s_color_filter_strength_key = false;
@@ -1194,7 +1216,7 @@ void ConfigReloadGamepadMap(const char *filename) {
 typedef struct CfgKV {
   const char *section, *key;
   char        val[1024];
-  int         done;
+  int         done;       /* 0: to write; 1: leave the file's own; 2: written */
 } CfgKV;
 
 typedef struct CfgBuf { char *p; size_t len, cap; } CfgBuf;
@@ -1224,7 +1246,7 @@ static void CfgFlushSection(CfgBuf *out, CfgKV *kvs, int n, const char *sec) {
   for (int i = 0; i < n; i++)
     if (!kvs[i].done && StringEqualsNoCase(sec, kvs[i].section)) {
       CfgBuf_EmitKV(out, &kvs[i]);
-      kvs[i].done = 1;
+      kvs[i].done = 2;
     }
 }
 
@@ -1285,6 +1307,7 @@ static const CfgKV core_kvs[] = {
     { "GamepadMap", "EnableGamepad2" },
     { "General",    "SkipLauncher" },
     { "General",    "DisplayPerfInTitle" },
+    { "General",    "ProblemReports" },
     { "GamepadMap", "GamepadDeadzone" },
     { "Netplay",    "PlayerName" },
     { "Graphics",   "FrameBlend" },
@@ -1349,6 +1372,7 @@ static int CfgBuildKVs(CfgKV *kvs) {
     if (!FormatExtraConfig(i,kv->val,sizeof(kv->val)))
       Die("Unable to save an extra configuration setting");
   }
+  ReportPlainNumbers();
   CfgSet(kvs, N, "Graphics", "Mode7Enabled", "%d", g_config.mode7.enabled);
   CfgSet(kvs, N, "Graphics", "Mode7Scale", "%u", g_config.mode7.scale);
   CfgSet(kvs, N, "Graphics", "Mode7Supersample", "%u", g_config.mode7.supersample);
@@ -1383,18 +1407,27 @@ static int CfgBuildKVs(CfgKV *kvs) {
   CfgSet(kvs, N, "Graphics", "VSync", "%s",
          g_config.vsync == kSnesVSync_Adaptive ? "adaptive" :
          g_config.vsync == kSnesVSync_Off ? "0" : "1");
-  if (s_frame_pacing_key || g_config.frame_pacing != kSnesFramePacing_Auto)
+  /* Once written, a key is in the file: a change back must be written too. */
+  if (!g_config.problem_reports) s_problem_reports_key = true;
+  if (g_config.frame_pacing != kSnesFramePacing_Auto) s_frame_pacing_key = true;
+  if (g_config.color_filter[0] && !StringEqualsNoCase(g_config.color_filter, "none"))
+    s_color_filter_key = true;
+  if (g_config.color_filter_strength != 70) s_color_filter_strength_key = true;
+  if (s_problem_reports_key)
+    CfgSet(kvs, N, "General", "ProblemReports", "%d", g_config.problem_reports ? 1 : 0);
+  else
+    CfgSkip(kvs, N, "General", "ProblemReports");
+  if (s_frame_pacing_key)
     CfgSet(kvs, N, "Graphics", "FramePacing", "%s",
            FramePacingName(g_config.frame_pacing));
   else
     CfgSkip(kvs, N, "Graphics", "FramePacing");
-  if (s_color_filter_key || (g_config.color_filter[0] &&
-                             !StringEqualsNoCase(g_config.color_filter, "none")))
+  if (s_color_filter_key)
     CfgSet(kvs, N, "Graphics", "ColorFilter", "%s",
            g_config.color_filter[0] ? g_config.color_filter : "none");
   else
     CfgSkip(kvs, N, "Graphics", "ColorFilter");
-  if (s_color_filter_strength_key || g_config.color_filter_strength != 70)
+  if (s_color_filter_strength_key)
     CfgSet(kvs, N, "Graphics", "ColorFilterStrength", "%d",
            g_config.color_filter_strength);
   else
@@ -1514,9 +1547,12 @@ static bool CfgMergeFile(const char *filename, CfgKV *kvs, int N, bool full) {
     int matched = 0;
     if (*cur) {
       for (int i = 0; i < N; i++)
-        if (!kvs[i].done && StringEqualsNoCase(cur, kvs[i].section) && CfgLineIsKey(line, kvs[i].key)) {
+        /* The parser takes the last live line, so one after the written line
+         * (commented out above it, or typed twice) must not keep the old value. */
+        if ((!kvs[i].done || (kvs[i].done == 2 && *t != '#')) &&
+            StringEqualsNoCase(cur, kvs[i].section) && CfgLineIsKey(line, kvs[i].key)) {
           CfgBuf_EmitKV(&out, &kvs[i]);
-          kvs[i].done = 1;
+          kvs[i].done = 2;
           matched = 1;
           break;
         }
@@ -1643,6 +1679,159 @@ int ConfigSetKey(const char *filename, const char *section, const char *key,
   kv.key = key;
   snprintf(kv.val, sizeof(kv.val), "%s", value);
   return CfgMergeFile(filename, &kv, 1, false) ? 1 : -1;
+}
+
+/* ---------------------------------------------------------------------------
+ * One binding at a time (config.h): the in-game Controls page. Lines are
+ * rebuilt from the live key map, so a file that names nothing, a key a
+ * default lost and an old spelling all come out as what really happens.
+ * ------------------------------------------------------------------------- */
+
+static uint16 KeyOfSdl(SDL_Keycode code, int mod) {
+  if (code == SDLK_UNKNOWN || (code & ~(SDL_Keycode)(SDLK_SCANCODE_MASK | 0x1ff))) return 0;
+  return (uint16)(REMAP_SDL_KEYCODE(code) | (mod & KMOD_SHIFT ? kKeyMod_Shift : 0) |
+                  (mod & KMOD_CTRL ? kKeyMod_Ctrl : 0) | (mod & KMOD_ALT ? kKeyMod_Alt : 0));
+}
+
+/* Row of kKeyNameId for a hotkey, 0 for a game control or no command. */
+static int HotkeyRow(int cmd) {
+  for (int i = 1; i < countof(kKeyNameId); i++)
+    if (cmd >= kKeyNameId[i].id && cmd < kKeyNameId[i].id + kKeyNameId[i].size)
+      return ConfigSeatForControl(cmd) >= 0 ? 0 : i;
+  return 0;
+}
+
+bool ConfigKeyOfCmd(int cmd, SDL_Keycode *code, int *mod) {
+  for (int i = 0; i < keymap_hash_size; i++) {
+    const uint16 key = keymap_hash[i].key;
+    if (keymap_hash[i].cmd != cmd) continue;
+    *code = (SDL_Keycode)(key & (kKeyMod_ScanCode - 1)) | (key & kKeyMod_ScanCode ? SDLK_SCANCODE_MASK : 0);
+    *mod = (key & kKeyMod_Shift ? KMOD_SHIFT : 0) | (key & kKeyMod_Ctrl ? KMOD_CTRL : 0) |
+           (key & kKeyMod_Alt ? KMOD_ALT : 0);
+    return true;
+  }
+  return false;
+}
+
+void ConfigKeyText(SDL_Keycode code, int mod, char *out, size_t size) {
+  const uint16 key = KeyOfSdl(code, mod);
+  if (key) KeyLabel(key, out, size);
+  else if (size) out[0] = 0;
+}
+
+const char *ConfigCmdName(int cmd, char *out, size_t size) {
+  return CmdLabel(cmd, out, size);
+}
+
+/* The [KeyMap] line of `row` as it is live, without `drop`, and with `cmd`
+ * holding `key` alone when `cmd` is one of the row's. */
+static void HotkeyLine(int row, int cmd, uint16 key, uint16 drop, char *out, size_t size) {
+  const int first = kKeyNameId[row].id;
+  const int count = kKeyNameId[row].size > kSlotHotkeys ? kSlotHotkeys : kKeyNameId[row].size;
+  size_t n = 0;
+  out[0] = 0;
+  for (int c = first; c < first + count; c++) {
+    int listed = 0;
+    for (int i = -1; i < keymap_hash_size; i++) {
+      /* -1 is the new key; the map's own count only where it is not replaced. */
+      const uint16 k = i < 0 ? (c == cmd ? key : 0) : c != cmd && keymap_hash[i].cmd == c ? keymap_hash[i].key : 0;
+      char text[64];
+      if (!k || k == drop || (count > 1 && listed)) continue;
+      n += (size_t)snprintf(out + n, size - n, "%s%s", n ? ", " : "", KeyLabel(k, text, sizeof(text)));
+      if (n >= size) n = size - 1;
+      listed = 1;
+    }
+    if (!listed && (count > 1 || c == first)) {
+      n += (size_t)snprintf(out + n, size - n, "%sNone", n ? ", " : "");
+      if (n >= size) n = size - 1;
+    }
+  }
+}
+
+static bool WriteHotkeys(const char *filename, CfgKV *kvs, int n) {
+  /* Without the version, a file from before it has F11 and F12 moved. */
+  memset(&kvs[n], 0, sizeof(kvs[n]));
+  kvs[n].section = "KeyMap";
+  kvs[n].key = "KeyMapVersion";
+  snprintf(kvs[n].val, sizeof(kvs[n].val), "%d", KEYMAP_VERSION);
+  const bool ok = CfgMergeFile(filename, kvs, n + 1, false);
+  if (ok) ConfigReloadKeyMap(filename);
+  return ok;
+}
+
+static bool WriteHotkey(const char *filename, int row, const char *line) {
+  CfgKV *kvs = (CfgKV *)calloc(2, sizeof(*kvs));
+  if (!kvs) return false;
+  kvs[0].section = "KeyMap";
+  kvs[0].key = kKeyNameId[row].name;
+  snprintf(kvs[0].val, sizeof(kvs[0].val), "%s", line);
+  const bool ok = WriteHotkeys(filename, kvs, 1);
+  free(kvs);
+  return ok;
+}
+
+int ConfigBindKey(const char *filename, int cmd, SDL_Keycode code, int mod) {
+  const int row = HotkeyRow(cmd);
+  const uint16 key = KeyOfSdl(code, mod);
+  char line[1024], was[1024], text[64];
+  if (filename == NULL) filename = "config.ini";
+  if (!row || (code != SDLK_UNKNOWN && !key)) return 0;
+  if (kKeyNameId[row].size > 1 && cmd - kKeyNameId[row].id >= kSlotHotkeys) return 0;
+  if (key) {
+    /* The file must be able to hold it: a comma parts keys, # starts a comment. */
+    KeyLabel(key, text, sizeof(text));
+    if (strpbrk(text, ",#") || ParseKeyCombo(text) != key) return 0;
+  }
+  HotkeyLine(row, 0, 0, 0, was, sizeof(was));
+  HotkeyLine(row, cmd, key, 0, line, sizeof(line));
+  if (!WriteHotkey(filename, row, line)) return 0;
+  if (!key || KeyMapHash_Find(key) == cmd) return 1;
+  WriteHotkey(filename, row, was);
+  return 0;
+}
+
+int ConfigFreeKey(const char *filename, SDL_Keycode code, int mod) {
+  const uint16 key = KeyOfSdl(code, mod);
+  const int row = key ? HotkeyRow(KeyMapHash_Find(key)) : 0;
+  char line[1024];
+  if (!row) return 1;
+  HotkeyLine(row, 0, 0, key, line, sizeof(line));
+  return WriteHotkey(filename ? filename : "config.ini", row, line);
+}
+
+int ConfigResetKeys(const char *filename) {
+  CfgKV *kvs = (CfgKV *)calloc(countof(kKeyNameId) + 1, sizeof(*kvs));
+  int n = 0;
+  if (!kvs) return 0;
+  if (filename == NULL) filename = "config.ini";
+  for (int i = 1; i < countof(kKeyNameId); i++) {
+    const int count = kKeyNameId[i].size > kSlotHotkeys ? kSlotHotkeys : kKeyNameId[i].size;
+    if (!has_keynameid[i] || ConfigSeatForControl(kKeyNameId[i].id) >= 0 || !kDefaultKbdControls[kKeyNameId[i].id])
+      continue;
+    size_t at = 0;
+    kvs[n].section = "KeyMap";
+    kvs[n].key = kKeyNameId[i].name;
+    for (int c = 0; c < count; c++) {
+      char text[64];
+      const uint16 key = kDefaultKbdControls[kKeyNameId[i].id + c];
+      at += (size_t)snprintf(kvs[n].val + at, sizeof(kvs[n].val) - at, "%s%s", c ? ", " : "",
+                             key ? KeyLabel(key, text, sizeof(text)) : "None");
+    }
+    n++;
+  }
+  const bool ok = WriteHotkeys(filename, kvs, n);
+  free(kvs);
+  return ok;
+}
+
+int ConfigWritePadLine(const char *filename, const char *key, const char *value) {
+  CfgKV kv;
+  if (!CfgNameOk(key, 64, false) || !CfgValueOk(value)) return 0;
+  memset(&kv, 0, sizeof(kv));
+  kv.section = "GamepadMap";
+  kv.key = key;
+  snprintf(kv.val, sizeof(kv.val), "%s", value);
+  return CfgMergeFile(filename ? filename : "config.ini", &kv, 1, false);
 }
 
 /* The value as the writer would put it there now, if the writer owns it. */

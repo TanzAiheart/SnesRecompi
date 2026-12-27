@@ -111,6 +111,8 @@ static uint32_t address(lua_State *L, lua_Integer a, unsigned size, int bus) {
         luaL_error(L, "memory range outside WRAM");
     return (uint32_t)a;
 }
+static int wrote;
+int lua_bridge_take_writes(void) { const int w = wrote; wrote = 0; return w; }
 static int mem_access(lua_State *L) {
     int flags = (int)lua_tointeger(L, lua_upvalueindex(1));
     unsigned n = flags & 7;
@@ -128,7 +130,7 @@ static int mem_access(lua_State *L) {
     }
     if (writing && bus == 2 && !snes_image_edit_commit(&edit))
         return luaL_error(L, "cartridge edit conflicted with another change");
-    if (writing) return 0;
+    if (writing) { wrote = 1; return 0; }
     lua_Integer result = value;
     if (sign && (value & (1u << (n * 8 - 1)))) result -= (lua_Integer)1 << (n * 8);
     lua_pushinteger(L, result);
@@ -188,6 +190,8 @@ static int request_host(lua_State *L, int kind) {
         size_t n; const char *path = luaL_checklstring(L, 1, &n);
         if (!n || n >= sizeof(host_path) || strlen(path) != n) return luaL_error(L, "invalid save-state path");
         memcpy(host_path, path, n + 1);
+    } else if (kind == LUA_HOST_MARK) {
+        snprintf(host_path, sizeof(host_path), "%s", luaL_checkstring(L, 1));
     }
     host_request = kind;
     return 0;
@@ -198,6 +202,11 @@ static int state_saveslot(lua_State *L) { return request_host(L, LUA_HOST_SAVE_S
 static int state_loadslot(lua_State *L) { return request_host(L, LUA_HOST_LOAD_SLOT); }
 static int client_reboot(lua_State *L) { return request_host(L, LUA_HOST_RESET); }
 static int client_exit(lua_State *L) { return request_host(L, LUA_HOST_EXIT); }
+static int client_mark(lua_State *L) {
+    lua_settop(L, 1);
+    if (lua_isnil(L, 1)) { lua_pushliteral(L, ""); lua_replace(L, 1); }
+    return request_host(L, LUA_HOST_MARK);
+}
 int lua_bridge_take_host_request(int *slot, char *path, size_t capacity) {
     int kind = host_request;
     if (!vm || !kind) return LUA_HOST_NONE;
@@ -346,6 +355,7 @@ static int create_vm(void) {
     function(vm, "pause", client_pause, 0); function(vm, "unpause", client_unpause, 0);
     function(vm, "ispaused", client_paused, 0);
     function(vm, "reboot_core", client_reboot, 0); function(vm, "exit", client_exit, 0);
+    function(vm, "mark", client_mark, 0);
     lua_setglobal(vm, "client");
     lua_newtable(vm);
     function(vm, "save", state_save, 0); function(vm, "load", state_load, 0);
