@@ -897,6 +897,37 @@ int main(void) {
     assert(f.until > 0 && isfinite(f.until));
   }
 
+  /* Vsync on displays faster than the game: whether presents wait for every
+   * vblank or only for room in a queue, the timer keeps the game's speed. */
+  {
+    const double hz = 60.0988, rates[] = { 75, 100, 120, 144, 165, 200, 240, 360 };
+    assert(!snes_host_vsync_fast_display(60, hz) && !snes_host_vsync_fast_display(50, hz) &&
+           !snes_host_vsync_fast_display(0, hz) && snes_host_vsync_fast_display(75, hz));
+    for (int r = 0; r < 8; ++r) for (int queue = 0; queue < 3; ++queue) {
+      const double refresh = 1 / rates[r];
+      SnesHostClock c;
+      double t = 100, shown[3] = { 0 };
+      snes_host_clock_reset(&c, t, hz, hz);
+      for (int i = 0; i < 36000; ++i) {
+        if (c.next_simulation > t) t = c.next_simulation;
+        const double start = t;
+        t += 0.004 + (i % 11) * 0.0002;
+        if (i % 5000 == 4999) t += 0.3;   /* a hitch: dropped, no burst after it */
+        snes_host_clock_simulation_done_from_start(&c, start, t,
+            snes_host_vsync_keep_schedule(&c, t, 1), 1);
+        /* The flip is the first vblank after the last flip and the draw. */
+        double flip = (floor(fmax(t, shown[0]) / refresh + 1e-6) + 1) * refresh;
+        const double room = queue ? shown[queue - 1] : flip;
+        shown[2] = shown[1]; shown[1] = shown[0]; shown[0] = flip;
+        if (room > t) t = room;
+      }
+      const double speed = 36000 / hz / (t - 100 - 7 * 0.29);
+      if (!(speed > 0.999 && speed < 1.001))
+        printf("vsync at %.0f Hz, queue %d: speed %.5f\n", rates[r], queue, speed);
+      assert(speed > 0.999 && speed < 1.001);
+    }
+  }
+
   /* An audio device slower than it says: the game is let go after one window,
    * the sound is resampled after three. */
   {

@@ -257,6 +257,18 @@ bool snes_host_vsync_near_rate(double refresh_hz, double simulation_hz) {
          fabs(refresh_hz - simulation_hz) <= SNES_HOST_VSYNC_NEAR_HZ;
 }
 
+bool snes_host_vsync_fast_display(double refresh_hz, double simulation_hz) {
+  return isfinite(refresh_hz) && isfinite(simulation_hz) && simulation_hz > 0 &&
+         refresh_hz > simulation_hz + SNES_HOST_VSYNC_NEAR_HZ;
+}
+
+bool snes_host_vsync_keep_schedule(const SnesHostClock *c, double now,
+                                   double elapsed_periods) {
+  if (!(c->simulation_hz > 0)) return false;
+  if (!(elapsed_periods >= 1)) elapsed_periods = 1;
+  return now - c->next_simulation < (elapsed_periods + 1) / c->simulation_hz;
+}
+
 void snes_host_vsync_fallback_reset(SnesHostVsyncFallback *f) {
   *f = (SnesHostVsyncFallback){0};
 }

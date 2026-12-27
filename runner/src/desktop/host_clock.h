@@ -174,6 +174,15 @@ double snes_host_pacing_backoff(double previous, double held_for);
 #define SNES_HOST_VSYNC_NEAR_HZ 1.5
 bool snes_host_vsync_near_rate(double refresh_hz, double simulation_hz);
 
+/* A display faster than that: vsync only keeps the picture whole, the timer
+ * still paces the game. A present may then return late by up to a refresh, so
+ * the frame that follows starts late; its schedule must stay where it was, or
+ * the game loses that time. True while `now` (the frame ran, its present has
+ * not) is less than a period behind; a longer hitch is dropped as usual. */
+bool snes_host_vsync_fast_display(double refresh_hz, double simulation_hz);
+bool snes_host_vsync_keep_schedule(const SnesHostClock *c, double now,
+                                   double elapsed_periods);
+
 typedef struct SnesHostVsyncFallback {
   SnesHostLockMonitor monitor;
   double until;        /* vsync off until then; 0: not in force */

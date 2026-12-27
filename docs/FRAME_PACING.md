@@ -23,7 +23,7 @@ Display. The default changes nothing.
 
 | Value | Menu | What it does |
 | --- | --- | --- |
-| `auto` (default) | Auto | The host's own timer at the game's rate. Driver vsync is used only when the display runs at about the game's rate. This is how every port behaved before the setting existed. |
+| `auto` (default) | Auto | The host's own timer at the game's rate. Driver vsync paces the game when the display runs at about the game's rate; on a faster display VSync On only prevents tearing (see [Tearing on fast displays](#tearing-on-fast-displays)). |
 | `lock` | Lock to refresh | On a display within 0.4% of a whole multiple of the game's rate (60, 120, 180, 240 Hz and their 59.94-style variants), every game frame is held for exactly N refreshes. The game then runs at refresh/N, about 0.16% slower at 60.000 Hz. On other displays it behaves as `auto`, and the log says why. |
 | `vrr` | Variable refresh | `auto` with a sharper timer for G-Sync and FreeSync displays (see below). |
 
@@ -121,7 +121,7 @@ own presentation rate, and any display outside 0.4% of the game's rate.
 | Display | What happens |
 | --- | --- |
 | 60 or 59.94 Hz, vsync on or `FramePacing = lock` | The delay applies. |
-| 75, 120, 144, 165, 240 Hz | No delay. In `auto` the host's timer paces these with vsync off, so input is already read after the wait. `lock` at 120 Hz and up does leave a wait after the input; the delay does not cover it. |
+| 75, 120, 144, 165, 240 Hz | No delay. In `auto` the host's timer paces these, so input is already read after the wait. `lock` at 120 Hz and up does leave a wait after the input; the delay does not cover it. |
 | VRR (G-Sync, FreeSync) above 60 Hz | No delay, for the same reason: the frame is shown when it is presented. |
 | VRR with the desktop at 60 Hz | Treated as a fixed 60 Hz display. `FramePacing = vrr` turns the delay off. |
 
@@ -189,20 +189,46 @@ says `frame pacing: presents take two refreshes each`. Vsync comes back after
 up to 240 s, so a machine that cannot make the refresh pays about half a
 second of half speed per hold rather than oscillating; a retry that holds for
 a minute starts the back-off over. An occasional missed refresh never makes a
-run of 30. Displays not near 60 Hz (75, 120, 144 Hz) already run with vsync
-off and are not affected. A refresh lock released the same way also engages
+run of 30. Faster displays have their own check (next section). A refresh lock released the same way also engages
 this fallback, so the timer path does not repeat the half-speed second.
 
 Only unit-tested (`tests/host/host_clock_test.c`): the development machine
 has a 75 Hz display, and presents on the hidden test desktop do not block.
 
+## Tearing on fast displays
+
+On a display more than 1.5 Hz faster than the game (75, 120, 144, 165, 200,
+240 Hz) the timer paces the game. Until December 2026 vsync was off there
+whatever the player chose, so VSync On could not stop tearing (a Breath of
+Fire report at 120 Hz). Now On and Adaptive present with swap interval 1
+while the timer still decides when each frame runs. Adaptive is the same as On
+here: a game frame always arrives later than the refresh before it, so
+interval -1 would tear every time.
+
+A picture can now wait up to one refresh to be shown (8.3 ms at 120 Hz), and
+that wait can make the next frame start late. The schedule stays where it was
+(`snes_host_vsync_keep_schedule`), so the game keeps its speed. Uneven motion
+is not changed by this: at 120 Hz `lock` is the setting for that.
+
+If the game still runs under 95% of its speed for about 1.5 s, vsync goes off
+and the log says `frame pacing: the game ran at 50.0 frames a second with
+vsync`. It gets one more try after 30 s; if that fails within a minute, vsync
+stays off until the display's rate changes, the window goes in or out of
+fullscreen, or the game is started again.
+
+Vsync stays off on a fast display with `FramePacing = vrr`, in netplay, with
+the software renderer, and while a title decouples its presentation
+(`presentation_hz`). A display slower than the game (50 Hz) also keeps it off,
+because it would slow the game.
+
 ## Variable refresh (G-Sync, FreeSync, "adaptive sync")
 
 A variable-refresh display refreshes when a frame arrives, so it runs at
 60.1 Hz and every frame is shown once. The host needs nothing special for
-this, because the `auto` path already presents each frame as soon as it is
-due, without waiting for vsync, whenever the display is not running at about
-60 Hz. Whether the display actually switches into VRR depends on the
+this with `vrr`, or with `auto` and VSync Off: each frame is then presented as
+soon as it is due, without waiting for vsync, whenever the display is not
+running at about 60 Hz. With `auto` and VSync On, vsync is on; choose `vrr` if
+the display then stops following the game. Whether the display actually switches into VRR depends on the
 presenter and the driver.
 
 - **Direct3D 11** (`Renderer = direct3d11`, or `auto` with
@@ -231,7 +257,7 @@ presenter and the driver.
   fixed rate. Many FreeSync monitors with HDMI 1.4 inputs are in this group.
   Connect with DisplayPort, or use `lock` with the desktop set to 60 Hz.
 
-`FramePacing = vrr` adds one thing to `auto`: the last millisecond of each
+`FramePacing = vrr` leaves vsync off on a fast display and adds one thing to `auto`: the last millisecond of each
 frame wait is spun instead of slept. A VRR display shows the present time
 directly, so the waiter's sub-millisecond overshoot becomes frame-time
 jitter. It costs about 1 ms of CPU per frame. Measured at 74.97 Hz (OpenGL,

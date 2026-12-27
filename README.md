@@ -56,6 +56,7 @@ doing anything. **Opt-in** means the port or the player turns it on.
 |---|---|---|
 | In-between pictures for smooth motion above 60 Hz, aligned to the display | Opt-in | [Smooth motion](docs/SMOOTH_MOTION.md) |
 | Even pacing on displays that are not 60 Hz (`FramePacing = lock` or `vrr`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
+| VSync prevents tearing on displays faster than 60 Hz too, and lets go if it slows the game | On with VSync | [Frame pacing](docs/FRAME_PACING.md#tearing-on-fast-displays) |
 | Less input lag with vsync: the frame starts later and shows newer input (`AutoFrameDelay`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
 | An on-screen table of where each frame's time goes (`FrameTimePanel`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
 | Slowdown removal: the game finishes its frame instead of dropping it | Opt-in | [Native Pace](docs/NATIVE_PACE.md) |
@@ -84,6 +85,8 @@ doing anything. **Opt-in** means the port or the player turns it on.
 | RetroAchievements (casual mode) | Opt-in | [`snes_ra.h`](runner/src/achievements/snes_ra.h) |
 | Mouse in the game's menus, title panels, HUD layer and fonts | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
 | Loading a save state keeps the saves made in the game | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md#keeping-in-game-saves-when-a-state-is-loaded) |
+| A sound output that cannot be opened is tried again (on Android in other ways too), and the reason is on screen | On | [Audio output](docs/AUDIO_OUTPUT.md) |
+| A sound device that plays too slowly no longer slows the game | On | [Audio backpressure](docs/audio-producer-backpressure.md#a-device-that-plays-too-slowly) |
 | Capped turbo speed (`TurboSpeed`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
 | A speed-up the game asks for itself, such as faster battles | Opt-in per game | [Frame pacing](docs/FRAME_PACING.md#title-speed) |
 | Saves and settings kept outside the install folder (`--data-dir`) | Opt-in | [External launchers](docs/LAUNCHER_DESIGN.md#external-launchers---data-dir) |
