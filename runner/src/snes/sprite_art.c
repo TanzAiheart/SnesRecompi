@@ -53,6 +53,12 @@ struct SnesSpriteArt {
   struct { uint16_t live[3]; bool set; int gain[3]; } text_gains[8];
   uint32_t frame, row_frame[512], row_from[512];
   uint8_t rows[512][512];
+  /* The five rows around the line being drawn, and the answers last given:
+   * most of a text box is the same dot in the same surroundings. */
+  const uint8_t *near[5];
+  uint32_t near_frame, near_from;
+  unsigned near_row;
+  struct { uint64_t key; uint32_t change; } known[1024]; /* 0x10000: set; 0x8000: a rule */
 };
 
 static unsigned U16(const uint8_t *p) { return p[0] | (unsigned)p[1] << 8; }
@@ -449,24 +455,34 @@ static uint16_t Text(void *context, const Ppu *ppu, uint16_t pixel, unsigned x, 
   static const uint8_t kEnd[4] = { 13, 9, 5, 1 };
   SnesSpriteArt *art = context;
   const uint16_t color = ppu->cgram[pixel & 255];
-  const uint8_t *rows[5];
-  for (int i = 0; i < 5; i++) rows[i] = Row(art, ppu, y + (unsigned)i - 2);
+  const uint32_t from = ppu->bgXsc[2] | (uint32_t)PPU_bgTileAdr(ppu, 2) << 8;
+  if (art->near_frame != art->frame || art->near_row != y || art->near_from != from) {
+    for (int i = 0; i < 5; i++) art->near[i] = Row(art, ppu, y + (unsigned)i - 2);
+    art->near_frame = art->frame; art->near_row = y; art->near_from = from;
+  }
   uint64_t keys[4], key = 0;
   for (int i = 0, list = 3; i < 13; i++) {
-    key = key * 0x100000001b3u ^ rows[kAround[i][1] + 2][(x + (unsigned)kAround[i][0]) & 511];
+    key = key * 0x100000001b3u ^ art->near[kAround[i][1] + 2][(x + (unsigned)kAround[i][0]) & 511];
     if (i + 1 == kEnd[list]) keys[list--] = key;
   }
-  const Rule *r = art->rules;
-  for (int list = 0; list < 4; r += art->rule_count[list++]) {
-    uint32_t lo = 0, hi = art->rule_count[list];
-    while (lo < hi) {
-      const uint32_t mid = (lo + hi) / 2;
-      if (r[mid].key < keys[list]) lo = mid + 1; else hi = mid;
+  const unsigned at = (unsigned)(key * 0x9e3779b97f4a7c15u >> 54);
+  if (art->known[at].key != key || !art->known[at].change) {
+    art->known[at].key = key;
+    art->known[at].change = 0x10000;
+    const Rule *r = art->rules;
+    for (int list = 0; list < 4; r += art->rule_count[list++]) {
+      uint32_t lo = 0, hi = art->rule_count[list];
+      while (lo < hi) {
+        const uint32_t mid = (lo + hi) / 2;
+        if (r[mid].key < keys[list]) lo = mid + 1; else hi = mid;
+      }
+      if (lo == art->rule_count[list] || r[lo].key != keys[list]) continue;
+      art->known[at].change |= r[lo].change;
+      break;
     }
-    if (lo < art->rule_count[list] && r[lo].key == keys[list])
-      return Changed(color, r[lo].change, TextGain(art, ppu, pixel >> 2 & 7)) & 0x7fff;
   }
-  return color;
+  const uint32_t change = art->known[at].change;
+  return change & 0x8000 ? Changed(color, change & 0x7fff, TextGain(art, ppu, pixel >> 2 & 7)) & 0x7fff : color;
 }
 
 static void Frame(void *context, Ppu *ppu) {
