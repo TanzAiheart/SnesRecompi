@@ -29,6 +29,7 @@ STUBS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include "snes_overlay_draw.h"
+#define SNESRECOMP_OLD_MENUS 1   /* the list this tests is not built without */
 typedef uint32_t uint32;
 #define SSM_BTN_B SNES_PAD_B
 #define SSM_BTN_A SNES_PAD_A

@@ -31,6 +31,8 @@ enum { kKeys_Null, kKeys_Controls, kKeys_Save, kKeys_Turbo, kKeys_Fullscreen, kK
 static int ConfigSeatForControl(int cmd) { return cmd == kKeys_Controls ? 0 : -1; }
 static int FindCmdForSdlKey(int key, int mod) { return key; }   /* the key is its command */
 static int runs;
+static void (*g_panel_text)(const char *utf8);
+static bool MarkKey(const SDL_Event *event) { (void)event; return false; }   /* marking keys are off */
 static void HandleInput(int key, int mod, bool pressed) { runs += pressed; }
 '''
 

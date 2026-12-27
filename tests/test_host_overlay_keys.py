@@ -47,6 +47,7 @@ enum { SDL_QUIT = 1, SDL_TEXTINPUT, SDL_KEYDOWN, SDL_KEYUP, SDL_MOUSEMOTION, SDL
        SDL_MOUSEBUTTONUP, SDL_MOUSEWHEEL };
 typedef struct { int type; struct { struct { int sym, mod; } keysym; int repeat; } key; struct { const char *text; } text; } SDL_Event;
 static void (*g_panel_text)(const char *utf8);
+static bool MarkKey(const SDL_Event *event) { (void)event; return false; }   /* marking keys are off */
 #define SNESRECOMP_SDL_EVENT_KEY(event) ((event).key.keysym.sym)
 #define SNESRECOMP_SDL_EVENT_MOD(event) ((event).key.keysym.mod)
 #define SNESRECOMP_SDL_EVENT_REPEAT(event) ((event).key.repeat)

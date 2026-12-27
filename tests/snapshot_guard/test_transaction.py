@@ -5,6 +5,7 @@ import subprocess
 import pytest
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / 'runner/src'
+PERSISTENCE = RUNTIME.parents[1] / 'external/shared-cores/recomp-persistence-core'
 
 def function(source, name):
     start = source.index(name)
@@ -57,9 +58,11 @@ def test_rejected_snapshot_preserves_machine_and_host(tmp_path):
     source = tmp_path / 'transaction.c'
     source.write_text('\n'.join(parts), encoding='utf-8')
     exe = tmp_path / 'transaction.exe'
-    result = subprocess.run([cc, '-std=c11', '-O1', '-I'+str(RUNTIME), '-I'+str(RUNTIME/'snes'),
-                            '-include', str(RUNTIME/'snapshot_guard.h'), str(source),
-                            str(RUNTIME/'snes/joypad.c'), str(RUNTIME/'snapshot_guard.c'), str(RUNTIME/'crc32.c'), '-o', str(exe)], capture_output=True, text=True)
+    result = subprocess.run([cc, '-std=c11', '-D_GNU_SOURCE', '-O1', '-I'+str(RUNTIME), '-I'+str(RUNTIME/'snes'),
+                            '-include', str(RUNTIME/'snapshot_guard.h'),
+                            '-include', str(PERSISTENCE/'include/recomp_persistence/atomic_file.h'), str(source),
+                            str(RUNTIME/'snes/joypad.c'), str(RUNTIME/'snapshot_guard.c'), str(RUNTIME/'crc32.c'),
+                            '-I'+str(PERSISTENCE/'include'), str(PERSISTENCE/'src/atomic_file.c'), '-o', str(exe)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     result = subprocess.run([str(exe)], cwd=tmp_path, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
