@@ -237,7 +237,7 @@ SnesMotionRecord *SnesMotionEndField(void) {
       memcpy(priv->prefix + sizeof(SnesRenderRegisters), (const uint8_t *)live + sizeof(SnesRenderRegisters),
              MOTION_PREFIX_BYTES - sizeof(SnesRenderRegisters));
     if (live->hiresAny) refused |= kSnesMotionRefuse_Hires;
-    if (live->extraObjectCount || field->extraObjectCount) refused |= kSnesMotionRefuse_ExtraObjects;
+    if (live->extraObjectCount || field->extraObjectCount || live->objectArt) refused |= kSnesMotionRefuse_ExtraObjects;
     if (live->widescreenLineEnhancer || field->widescreenLineEnhancer)
       refused |= kSnesMotionRefuse_LineEnhancer;
     if (PpuHasOverlaySurfaces(live) || PpuHasOverlaySurfaces(field)) refused |= kSnesMotionRefuse_Overlay;
@@ -392,6 +392,7 @@ static void RenderPlan(Ppu *p, const SnesMotionRecord *record, const MotionPlan 
   p->renderVram = NULL;
   p->extraObjects = NULL;
   p->extraObjectCount = 0;
+  p->objectArt = NULL;
   p->hdFrame = NULL;
   p->hdCapture = NULL;
   p->hiresBuffer = NULL;

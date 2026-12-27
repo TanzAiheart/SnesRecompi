@@ -3696,7 +3696,21 @@ static bool ppu_objInRange(const Ppu *ppu, const PpuObjPos *o, int line) {
   return (line >= o->y && line < endY) || ((uint8_t)endY < o->y && line < (uint8_t)endY);
 }
 
+void PpuSpriteGeometry(Ppu *ppu, int slot, int *x, int *y, int *w, int *h) {
+  PpuObjPos o;
+  ppu_objPosition(ppu, (uint8_t)slot, &o);
+  *x = PpuDecodeOamX(ppu, (uint8_t)(slot * 2));
+  *y = ppu->oam[slot * 2] >> 8;
+  *w = o.w;
+  *h = o.h;
+}
+
 static bool ppu_evaluateSprites(Ppu* ppu, int line) {
+  if (ppu->objectArt) {
+    if (line <= ppu->objectArtLine) ppu->objectArtFrame(ppu->objectArtContext, ppu);
+    ppu->objectArtLine = line;
+    memset(ppu->objectColors, 0, sizeof(ppu->objectColors));
+  }
   if(ppu->extraObjectCount) {
     memset(ppu->objectColors,0,sizeof(ppu->objectColors));
     memset(ppu->objectOrder,0xff,sizeof(ppu->objectOrder));
@@ -3775,6 +3789,8 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
         if(PPU_objInterlace(ppu)) row = row * 2 + (ppu->evenFrame ? 0 : 1);
         int oam1 = ppu->oam[index + 1];
         int objAdr = (oam1 & 0x100) ? PPU_objTileAdr2(ppu) : PPU_objTileAdr1(ppu);
+        const uint16_t *art = ppu->objectArt ? ppu->objectArt[index >> 1] : NULL;
+        if (art) art += row * spriteSize;
         if(oam1 & 0x8000) row = ppu_objFlipRow(&geo, row);
         int paletteBase = (int)PpuObjPaletteBase((uint16_t)oam1);
         int prio = SPRITE_PRIO_TO_PRIO((oam1 & 0x3000) >> 12, (oam1 & 0x800) == 0);
@@ -3881,6 +3897,8 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
               }
         // Lower OAM indices are processed later and overwrite higher ones.
                 dst[0] = z + pixel;
+                if (ppu->objectArt)
+                  ppu->objectColors[dst - ppu->objBuffer.data] = art ? art[col + px] : 0;
                 if(ppu->extraObjectCount)
                   ppu->objectOrder[dst-ppu->objBuffer.data]=(uint64_t)((slot-first_slot)&127)<<32;
             }

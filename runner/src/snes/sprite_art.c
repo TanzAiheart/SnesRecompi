@@ -1,0 +1,355 @@
+#include "sprite_art.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ppu.h"
+
+enum { kSlots = 128, kMaxSize = 64, kTable = 512, kMaxPieces = 128 };
+
+typedef struct Piece { int16_t x, y; uint8_t size, slot, flip; uint64_t hash; } Piece;
+typedef struct Drawing {
+  uint32_t palette, first; /* of its pieces */
+  uint16_t w, h, pieces;
+  const uint8_t *change;
+} Drawing;
+typedef struct Entry { uint64_t hash; uint32_t drawing; uint16_t piece; } Entry;
+
+/* A sprite as the guest has it this frame. */
+typedef struct Live {
+  int x, y, size;
+  uint8_t flip, palette, shown;
+  uint64_t hash;
+  int16_t next; /* in its place's list */
+} Live;
+
+struct SnesSpriteArt {
+  uint8_t *file;
+  uint32_t palette_count, drawing_count, piece_count;
+  uint16_t (*palettes)[8][16];
+  Drawing *drawings;
+  Piece *pieces;
+  Entry *index;
+  Live live[kSlots];
+  int16_t place[kTable];
+  uint16_t colors[kSlots][kMaxSize * kMaxSize];
+  const uint16_t *shown[kSlots];
+  /* How strong the live palette is against a drawing's, per channel, / 256. */
+  struct { uint32_t key; int gain[3]; } gains[64];
+  unsigned count_shown, count_art;
+  int strength; /* / 256 */
+};
+
+static unsigned U16(const uint8_t *p) { return p[0] | (unsigned)p[1] << 8; }
+static uint32_t U32(const uint8_t *p) { return U16(p) | (uint32_t)U16(p + 2) << 16; }
+
+static int CompareEntries(const void *a, const void *b) {
+  const Entry *x = a, *y = b;
+  if (x->hash != y->hash) return x->hash < y->hash ? -1 : 1;
+  if (x->drawing != y->drawing) return x->drawing < y->drawing ? -1 : 1;
+  return (int)x->piece - (int)y->piece;
+}
+
+uint64_t SnesSpriteArtHash(const uint16_t *vram, unsigned page, unsigned tile, unsigned size) {
+  uint64_t h = 0xcbf29ce484222325u, any = 0;
+  for (unsigned r = 0; r < size / 8; r++)
+    for (unsigned c = 0; c < size / 8; c++) {
+      /* The page is 16x16 tiles: rows and columns wrap within it. */
+      const unsigned t = ((tile + 16 * r) & 0xf0) | ((tile + c) & 15);
+      for (unsigned i = 0; i < 16; i++) {
+        const uint16_t v = vram[(page + t * 16 + i) & 0x7fff];
+        any |= v;
+        h = (h ^ v) * 0x100000001b3u;
+      }
+    }
+  return any ? h : 0;
+}
+
+static bool Read(SnesSpriteArt *art, size_t size) {
+  const uint8_t *p = art->file, *end = p + size;
+  if (size < 16 || memcmp(p, "SNESOBA1", 8)) return false;
+  art->palette_count = U32(p + 8);
+  art->drawing_count = U32(p + 12);
+  p += 16;
+  if (!art->palette_count || art->palette_count > 65536 || !art->drawing_count ||
+      art->drawing_count > 1u << 20 || (size_t)(end - p) < (size_t)art->palette_count * 256)
+    return false;
+  art->palettes = malloc((size_t)art->palette_count * sizeof(*art->palettes));
+  art->drawings = calloc(art->drawing_count, sizeof(*art->drawings));
+  if (!art->palettes || !art->drawings) return false;
+  for (uint32_t i = 0; i < art->palette_count; i++)
+    for (unsigned c = 0; c < 128; c++, p += 2) art->palettes[i][c >> 4][c & 15] = (uint16_t)U16(p);
+  /* A pack's menu may follow (docs/SPRITE_ART.md): menu, "M7X1", two lengths. */
+  if (end - p >= 12 && !memcmp(end - 12, "M7X1", 4)) {
+    const uint64_t menu = (uint64_t)U32(end - 8) + U32(end - 4);
+    if (menu > (uint64_t)(end - p - 12)) return false;
+    end -= 12 + menu;
+  }
+  const uint8_t *body = p;
+  for (int pass = 0; pass < 2; pass++) {
+    uint32_t at = 0;
+    p = body;
+    for (uint32_t i = 0; i < art->drawing_count; i++) {
+      if (end - p < 12) return false;
+      Drawing *d = &art->drawings[i];
+      d->palette = U32(p);
+      d->w = (uint16_t)U16(p + 4); d->h = (uint16_t)U16(p + 6); d->pieces = (uint16_t)U16(p + 8);
+      d->first = at;
+      p += 12;
+      if (d->palette >= art->palette_count || !d->pieces || d->pieces > kMaxPieces || !d->w ||
+          !d->h || d->w > 512 || d->h > 512 ||
+          (size_t)(end - p) < (size_t)d->pieces * 16 + 2u * d->w * d->h) return false;
+      for (unsigned j = 0; j < d->pieces; j++, p += 16, at++) {
+        if (!pass) continue;
+        Piece *q = &art->pieces[at];
+        q->x = (int16_t)U16(p); q->y = (int16_t)U16(p + 2);
+        q->size = p[4]; q->slot = p[5] & 7; q->flip = p[6] & 3;
+        q->hash = U32(p + 8) | (uint64_t)U32(p + 12) << 32;
+        if (q->x < 0 || q->y < 0 || !q->size || q->size > kMaxSize || q->x + q->size > d->w ||
+            q->y + q->size > d->h) return false;
+        art->index[at] = (Entry){ q->hash, i, (uint16_t)j };
+      }
+      d->change = p;
+      p += 2u * d->w * d->h;
+    }
+    if (p != end) return false;
+    if (!pass) {
+      art->piece_count = at;
+      art->pieces = malloc(at * sizeof(*art->pieces));
+      art->index = malloc(at * sizeof(*art->index));
+      if (!art->pieces || !art->index) return false;
+    }
+  }
+  qsort(art->index, art->piece_count, sizeof(*art->index), CompareEntries);
+  return true;
+}
+
+static SnesSpriteArt *Take(uint8_t *file, size_t size) {
+  SnesSpriteArt *art = file ? calloc(1, sizeof(*art)) : NULL;
+  if (!art) { free(file); return NULL; }
+  art->file = file;
+  art->strength = 256;
+  if (!Read(art, size)) { SnesSpriteArtDestroy(art); return NULL; }
+  return art;
+}
+
+SnesSpriteArt *SnesSpriteArtParse(const void *data, size_t size) {
+  uint8_t *copy = size ? malloc(size) : NULL;
+  if (copy) memcpy(copy, data, size);
+  return Take(copy, size);
+}
+
+SnesSpriteArt *SnesSpriteArtLoad(const char *path) {
+  FILE *f = path && *path ? fopen(path, "rb") : NULL;
+  if (!f) return NULL;
+  uint8_t *data = NULL;
+  long size = -1;
+  if (!fseek(f, 0, SEEK_END) && (size = ftell(f)) > 0 && !fseek(f, 0, SEEK_SET) &&
+      (data = malloc((size_t)size)) && fread(data, 1, (size_t)size, f) != (size_t)size) {
+    free(data);
+    data = NULL;
+  }
+  fclose(f);
+  return Take(data, size > 0 ? (size_t)size : 0);
+}
+
+void SnesSpriteArtDestroy(SnesSpriteArt *art) {
+  if (!art) return;
+  free(art->index); free(art->pieces); free(art->drawings); free(art->palettes);
+  free(art->file); free(art);
+}
+
+unsigned SnesSpriteArtDrawings(const SnesSpriteArt *art) { return art ? art->drawing_count : 0; }
+
+void SnesSpriteArtCounts(const SnesSpriteArt *art, unsigned *shown, unsigned *with_art) {
+  *shown = art->count_shown;
+  *with_art = art->count_art;
+}
+
+void SnesSpriteArtSetStrength(SnesSpriteArt *art, int percent) {
+  art->strength = (percent < 0 ? 0 : percent > 100 ? 100 : percent) * 256 / 100;
+}
+
+static unsigned Place(int x, int y) {
+  return ((unsigned)(x & 511) * 31u + (unsigned)(y & 255) * 131u) % kTable;
+}
+
+static int Find(const SnesSpriteArt *art, int x, int y, int size, uint8_t flip, uint64_t hash) {
+  for (int s = art->place[Place(x, y)]; s >= 0; s = art->live[s].next) {
+    const Live *l = &art->live[s];
+    if (l->hash == hash && !((l->x ^ x) & 511) && !((l->y ^ y) & 255) && l->size == size &&
+        l->flip == flip) return s;
+  }
+  return -1;
+}
+
+/* Where piece `q` of the drawing is, with the whole drawing turned by `turn`. */
+static int PieceX(const Drawing *d, const Piece *q, unsigned turn) {
+  return turn & 1 ? d->w - q->x - q->size : q->x;
+}
+static int PieceY(const Drawing *d, const Piece *q, unsigned turn) {
+  return turn & 2 ? d->h - q->y - q->size : q->y;
+}
+
+/* How well the drawing fits: 256 and up when every piece that should show is
+ * there, less when most of them are (a title may swap or hide one for a
+ * frame), 0 when it is not this drawing. */
+static unsigned Fits(const SnesSpriteArt *art, const Drawing *d, int x, int y, unsigned turn) {
+  unsigned there = 0, missing = 0;
+  for (unsigned j = 0; j < d->pieces; j++) {
+    const Piece *q = &art->pieces[d->first + j];
+    const int px = x + PieceX(d, q, turn), py = y + PieceY(d, q, turn);
+    if (Find(art, px, py, q->size, q->flip ^ (uint8_t)turn, q->hash) >= 0) there++;
+    else if (px >= 0 && px + q->size <= 256 && py >= 0 && py + q->size <= 224) missing++;
+  }
+  if (!missing) return there ? 255 + there : 0;
+  return there >= 2 && there > missing ? 1 + 254 * there / (there + missing) : 0;
+}
+
+static int Channel(unsigned c, int i) { return (int)(c >> (5 * i) & 31); }
+
+static const int *Gain(SnesSpriteArt *art, const Ppu *ppu, uint32_t palette, unsigned slot,
+                       unsigned live) {
+  const uint32_t key = (palette << 6 | slot << 3 | live) + 1;
+  unsigned at = key * 2654435761u >> 26;
+  if (art->gains[at].key == key) return art->gains[at].gain;
+  art->gains[at].key = key;
+  const uint16_t *a = art->palettes[palette][slot], *b = &ppu->cgram[128 + live * 16];
+  for (int i = 0; i < 3; i++) {
+    int sa = 0, sb = 0, aa = 0, ab = 0;
+    bool same = true;
+    for (int c = 1; c < 16; c++) {
+      const int x = Channel(a[c], i), y = Channel(b[c], i);
+      sa += x; sb += y; aa += x * x; ab += x * y;
+      same &= x == y;
+    }
+    const int var = 15 * aa - sa * sa, cov = 15 * ab - sa * sb;
+    int gain = same ? 256 : var > 0 && cov > 0 ? (int)((int64_t)cov * 256 / var) : 0;
+    art->gains[at].gain[i] = (gain > 288 ? 288 : gain) * art->strength / 256;
+  }
+  return art->gains[at].gain;
+}
+
+/* How far the live palettes are from the drawing's. */
+static int Distance(const SnesSpriteArt *art, const Ppu *ppu, const Drawing *d, int x, int y,
+                    unsigned turn) {
+  int far = 0;
+  unsigned done = 0;
+  for (unsigned j = 0; j < d->pieces; j++) {
+    const Piece *q = &art->pieces[d->first + j];
+    if (done >> q->slot & 1) continue;
+    const int s = Find(art, x + PieceX(d, q, turn), y + PieceY(d, q, turn), q->size,
+                       q->flip ^ (uint8_t)turn, q->hash);
+    if (s < 0) continue;
+    done |= 1u << q->slot;
+    const uint16_t *a = art->palettes[d->palette][q->slot], *b = &ppu->cgram[128 + art->live[s].palette * 16];
+    for (int c = 1; c < 16; c++)
+      for (int i = 0; i < 3; i++) far += abs(Channel(a[c], i) - Channel(b[c], i));
+  }
+  return far;
+}
+
+static void Dress(SnesSpriteArt *art, const Ppu *ppu, const Drawing *d, int x, int y, unsigned turn) {
+  for (unsigned j = 0; j < d->pieces; j++) {
+    const Piece *q = &art->pieces[d->first + j];
+    int s = Find(art, x + PieceX(d, q, turn), y + PieceY(d, q, turn), q->size,
+                 q->flip ^ (uint8_t)turn, q->hash);
+    if (s < 0 || art->shown[s]) continue;
+    const Live *l = &art->live[s];
+    const int *gain = Gain(art, ppu, d->palette, q->slot, l->palette);
+    const uint16_t *colors = &ppu->cgram[128 + l->palette * 16];
+    const unsigned page = (ppu->oam[2 * s + 1] & 0x100) ? PPU_objTileAdr2(ppu) : PPU_objTileAdr1(ppu);
+    const unsigned tile = ppu->oam[2 * s + 1] & 0xff;
+    uint16_t *out = art->colors[s];
+    for (int r = 0; r < q->size; r++)
+      for (int c = 0; c < q->size; c++, out++) {
+        /* The dot's own colour number, and its place in the drawing. */
+        const int tr = l->flip & 2 ? q->size - 1 - r : r, tc = l->flip & 1 ? q->size - 1 - c : c;
+        const unsigned t = ((tile + 16u * (unsigned)(tr >> 3)) & 0xf0) | ((tile + (unsigned)(tc >> 3)) & 15);
+        const uint16_t *v = &ppu->vram[(page + t * 16 + (unsigned)(tr & 7)) & 0x7fff];
+        const unsigned plane2 = ppu->vram[(page + t * 16 + (unsigned)(tr & 7) + 8) & 0x7fff], bit = 7 - (tc & 7);
+        const unsigned dot = (*v >> bit & 1) | (*v >> (bit + 8) & 1) << 1 | (plane2 >> bit & 1) << 2 |
+                             (plane2 >> (bit + 8) & 1) << 3;
+        const int ax = q->x + (turn & 1 ? q->size - 1 - c : c), ay = q->y + (turn & 2 ? q->size - 1 - r : r);
+        const unsigned change = U16(d->change + 2 * (ay * d->w + ax));
+        *out = 0;
+        if (!dot || !(change & 0x8000)) continue;
+        unsigned color = 0x8000;
+        for (int i = 0; i < 3; i++) {
+          const int step = (int)(change >> (5 * i) & 31), by = (step ^ 16) - 16;
+          int n = Channel(colors[dot], i) + (by * gain[i] + (by < 0 ? -128 : 128)) / 256;
+          color |= (unsigned)(n < 0 ? 0 : n > 31 ? 31 : n) << (5 * i);
+        }
+        *out = (uint16_t)color;
+      }
+    /* Titles stack the same piece; every copy in these colours takes the art. */
+    const uint16_t *shown = art->colors[s];
+    const Live one = *l;
+    for (; s >= 0; s = art->live[s].next) {
+      const Live *o = &art->live[s];
+      if (art->shown[s] || o->x != one.x || o->y != one.y || o->size != one.size || o->flip != one.flip ||
+          o->palette != one.palette || o->hash != one.hash) continue;
+      art->shown[s] = shown;
+      art->count_art++;
+    }
+  }
+}
+
+static void Frame(void *context, Ppu *ppu) {
+  SnesSpriteArt *art = context;
+  memset(art->shown, 0, sizeof(art->shown));
+  memset(art->place, 0xff, sizeof(art->place));
+  memset(art->gains, 0, sizeof(art->gains));
+  art->count_shown = art->count_art = 0;
+  /* A Mode 7 map's sprites have their own art (mode7_art.h). */
+  if (PPU_mode(ppu) == 7 || PPU_objInterlace(ppu)) return;
+  for (int s = 0; s < kSlots; s++) {
+    Live *l = &art->live[s];
+    int x, y, w, h;
+    PpuSpriteGeometry(ppu, s, &x, &y, &w, &h);
+    const unsigned attr = ppu->oam[2 * s + 1];
+    *l = (Live){ .x = x, .y = y >= 224 ? y - 256 : y, .size = w,
+                 .flip = (uint8_t)(attr >> 14 & 3), .palette = (uint8_t)(attr >> 9 & 7) };
+    if (w != h || w > kMaxSize || l->y >= 224 || l->y + l->size <= 0) continue;
+    l->hash = SnesSpriteArtHash(ppu->vram, attr & 0x100 ? PPU_objTileAdr2(ppu) : PPU_objTileAdr1(ppu),
+                                attr & 0xff, (unsigned)w);
+    if (!l->hash) continue;
+    l->shown = 1;
+    art->count_shown++;
+    const unsigned place = Place(l->x, l->y);
+    l->next = art->place[place];
+    art->place[place] = (int16_t)s;
+  }
+  for (int s = 0; s < kSlots; s++) {
+    const Live *l = &art->live[s];
+    if (!l->shown || art->shown[s]) continue;
+    uint32_t lo = 0, hi = art->piece_count;
+    while (lo < hi) {
+      const uint32_t mid = (lo + hi) / 2;
+      if (art->index[mid].hash < l->hash) lo = mid + 1; else hi = mid;
+    }
+    const Drawing *best = NULL;
+    unsigned best_there = 0, best_turn = 0;
+    int best_x = 0, best_y = 0, best_far = 0;
+    for (; lo < art->piece_count && art->index[lo].hash == l->hash; lo++) {
+      const Drawing *d = &art->drawings[art->index[lo].drawing];
+      const Piece *q = &art->pieces[d->first + art->index[lo].piece];
+      if (q->size != l->size) continue;
+      const unsigned turn = q->flip ^ l->flip;
+      const int x = l->x - PieceX(d, q, turn), y = l->y - PieceY(d, q, turn);
+      const unsigned there = Fits(art, d, x, y, turn);
+      if (!there || there < best_there) continue;
+      const int far = Distance(art, ppu, d, x, y, turn);
+      if (there == best_there && best && far >= best_far) continue;
+      best = d; best_there = there; best_turn = turn; best_x = x; best_y = y; best_far = far;
+    }
+    if (best) Dress(art, ppu, best, best_x, best_y, best_turn);
+  }
+}
+
+void SnesSpriteArtBind(SnesSpriteArt *art, Ppu *ppu) {
+  ppu->objectArt = art ? art->shown : NULL;
+  ppu->objectArtFrame = art ? Frame : NULL;
+  ppu->objectArtContext = art;
+}

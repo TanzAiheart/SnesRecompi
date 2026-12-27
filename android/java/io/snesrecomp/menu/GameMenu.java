@@ -61,6 +61,8 @@ public class GameMenu extends View {
         /** The player's pack, whose settings join the Display tab (MenuPack), or
          *  null. Without it there is no trace of them here. */
         default File pack() { return null; }
+        /** More packs, whose settings are all for the title itself. */
+        default File[] titlePacks() { return new File[0]; }
         /** The choice of a setting the pack has for the title itself ("own"). */
         default void packSetting(String key, int value) { }
     }
@@ -180,7 +182,7 @@ public class GameMenu extends View {
         engine.post(SHOW_FPS, prefs.getBoolean("fps", false) ? 1 : 0, null);
         engine.post(SCREEN, SHAPE_VALUES[shape()], null);
         if (shader() != 0) applyShader(shader());
-        pack = MenuPack.read(host.pack());
+        pack = MenuPack.read(host.pack(), host.titlePacks());
         changed = pack == null ? null : pack.settings.get(0);
         applyPack();
         applyTiming();

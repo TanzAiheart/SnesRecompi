@@ -1,0 +1,122 @@
+/* Replacement art for sprites (sprite_art.h): matching, flips, fades and stacking. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "snes/ppu.h"
+#include "snes/snes.h"
+#include "snes/sprite_art.h"
+
+Snes *g_snes;
+int snes_frame_counter;
+unsigned char g_snesrecomp_last_hdmaen;
+uint16_t WsShadowTile(int layer,int x,uint32_t y,uint16_t scroll,
+                     uint16_t address,uint16_t tile) {
+  (void)layer;(void)x;(void)y;(void)scroll;(void)address;return tile;
+}
+bool WsShadowLayerActive(int layer) {(void)layer;return false;}
+uint32_t WsShadowWorldX(int layer) {(void)layer;return 0;}
+uint32_t WsShadowWorldY(int layer) {(void)layer;return 0;}
+uint32_t WsShadowScrollX(int layer) {(void)layer;return 0;}
+uint32_t WsShadowScrollY(int layer) {(void)layer;return 0;}
+uint32_t WsShadowPresentWorldY(int layer,int x) {(void)layer;(void)x;return 0;}
+void WsShadowOnVramWrite(uint16_t address,uint16_t value) {(void)address;(void)value;}
+
+static uint8_t file[8192];
+static size_t size;
+static void Put(uint64_t v, int n) { for (; n--; v >>= 8) file[size++] = (uint8_t)v; }
+
+static Ppu *ppu;
+static uint32_t picture[2][256 * 240];
+
+static void Sprite(int slot, int x, int y, unsigned tile, unsigned attr) {
+  ppu->oam[slot * 2] = (uint16_t)((x & 255) | y << 8);
+  ppu->oam[slot * 2 + 1] = (uint16_t)(tile | attr);
+}
+static void Draw(int into) {
+  PpuBeginDrawing(ppu, (uint8_t *)picture[into], 256 * 4, kPpuRenderFlags_NewRenderer);
+  for (int y = 0; y <= 224; y++) ppu_runLine(ppu, y);
+}
+static uint32_t At(int into, int x, int y) { return picture[into][y * 256 + x] & 0xffffff; }
+static int Red(uint32_t c) { return (int)(c >> 16) >> 3; }
+
+int main(void) {
+  static Ppu machine;
+  ppu = &machine;
+  ppu_reset(ppu);
+  ppu->inidisp = 15; ppu->bgmode = 1; ppu->screenEnabled[0] = 16;
+  for (int i = 0; i < 128; i++) ppu->oam[i * 2] = 0xf000;
+  /* Tile 1: colour 1 on the left half, 2 on the right. Tile 2: all colour 3. */
+  for (int y = 0; y < 8; y++) { ppu->vram[16 + y] = 0x0ff0; ppu->vram[32 + y] = 0xffff; }
+  static const uint16_t colors[4] = { 0, 10, 20, 16 };
+  memcpy(&ppu->cgram[128 + 16], colors, sizeof colors);
+
+  /* One drawing: the two tiles side by side. Red +4 on the left half of tile 1,
+   * -4 on its right half, +2 on tile 2, and no art on tile 2's top row. */
+  const uint64_t one = SnesSpriteArtHash(ppu->vram, 0, 1, 8), two = SnesSpriteArtHash(ppu->vram, 0, 2, 8);
+  assert(one && two && one != two && !SnesSpriteArtHash(ppu->vram, 0, 5, 8));
+  memcpy(file, "SNESOBA1", 8); size = 8;
+  Put(1, 4); Put(1, 4);
+  for (int i = 0; i < 128; i++) Put(i < 4 ? colors[i] : 0, 2);
+  Put(0, 4); Put(16, 2); Put(8, 2); Put(2, 2); Put(0, 2);
+  Put(0, 2); Put(0, 2); Put(8, 1); Put(0, 1); Put(0, 1); Put(0, 1); Put(one, 8);
+  Put(8, 2); Put(0, 2); Put(8, 1); Put(0, 1); Put(0, 1); Put(0, 1); Put(two, 8);
+  for (int y = 0; y < 8; y++)
+    for (int x = 0; x < 16; x++) Put(x < 4 ? 0x8004 : x < 8 ? 0x801c : y ? 0x8002 : 0, 2);
+
+  for (size_t cut = 0; cut < size; cut++) assert(!SnesSpriteArtParse(file, cut));
+  SnesSpriteArt *art = SnesSpriteArtParse(file, size);
+  assert(art && SnesSpriteArtDrawings(art) == 1);
+  SnesSpriteArtDestroy(art);
+  const size_t bare = size;     /* the same with a pack's menu behind it */
+  Put(0x0a78, 2); memcpy(file + size, "M7X1", 4); size += 4; Put(2, 4); Put(0, 4);
+  art = SnesSpriteArtParse(file, size);
+  assert(art && !SnesSpriteArtParse(file, bare + 1));
+
+  const unsigned attr = 1 << 9 | 0x3000;
+  Sprite(3, 40, 50, 1, attr); Sprite(4, 48, 50, 2, attr);
+  Sprite(7, 40, 50, 1, attr);   /* the same piece again, under it */
+  Sprite(10, 100, 80, 2, attr); /* tile 2 without its neighbour: not the drawing */
+  /* The drawing mirrored: tile 2 comes first. */
+  Sprite(12, 160, 90, 2, attr | 0x4000); Sprite(13, 168, 90, 1, attr | 0x4000);
+  Draw(0);
+  uint16_t vram[32768], cgram[256], oam[256];
+  memcpy(vram, ppu->vram, sizeof vram); memcpy(cgram, ppu->cgram, sizeof cgram); memcpy(oam, ppu->oam, sizeof oam);
+  SnesSpriteArtBind(art, ppu);
+  Draw(1);
+  assert(!memcmp(vram, ppu->vram, sizeof vram) && !memcmp(cgram, ppu->cgram, sizeof cgram) && !memcmp(oam, ppu->oam, sizeof oam));
+  int top = 0;
+  while (top < 239 && !At(0, 40, top)) top++;
+  assert(top < 60);
+  const int m = top + 40;       /* the mirrored one's first line */
+  assert(Red(At(0, 40, top)) == 10 && Red(At(1, 40, top + 1)) == 14 && Red(At(1, 47, top + 1)) == 16);
+  assert(Red(At(1, 48, top + 1)) == 18 && Red(At(1, 48, top)) == 16);
+  assert(At(1, 100, top + 30) == At(0, 100, top + 30));
+  assert(Red(At(1, 160, m + 1)) == 18 && Red(At(1, 168, m + 1)) == 16 && Red(At(1, 175, m + 1)) == 14);
+  unsigned shown, with;
+  SnesSpriteArtCounts(art, &shown, &with);
+  assert(shown == 6 && with == 5);
+  for (int i = 0; i < 256 * 224; i++) assert(!picture[0][i] == !picture[1][i] || (picture[0][i] & 0xffffff));
+
+  SnesSpriteArtSetStrength(art, 50);
+  Draw(1);
+  assert(Red(At(1, 40, top + 1)) == 12);
+  SnesSpriteArtSetStrength(art, 100);
+  /* A fade in CGRAM takes the change with it, and a one-colour flash all of it. */
+  static const uint16_t half[4] = { 0, 5, 10, 8 };
+  memcpy(&ppu->cgram[128 + 16], half, sizeof half);
+  Draw(1);
+  assert(Red(At(1, 40, top + 1)) == 7 && Red(At(1, 47, top + 1)) == 8);
+  for (int c = 1; c < 16; c++) ppu->cgram[128 + 16 + c] = 0x7fff;
+  Draw(1);
+  assert(At(1, 40, top + 1) == 0xffffff && At(1, 47, top + 1) == 0xffffff);
+  /* Unbound: as before. */
+  memcpy(ppu->cgram, cgram, sizeof cgram);
+  SnesSpriteArtBind(NULL, ppu);
+  Draw(1);
+  assert(!memcmp(picture[0], picture[1], sizeof picture[0]));
+  SnesSpriteArtDestroy(art);
+  puts("sprite art: ok");
+  return 0;
+}

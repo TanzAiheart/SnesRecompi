@@ -53,7 +53,7 @@ public final class MenuPack {
             f.readFully(magic);
             long menu = Integer.reverseBytes(f.readInt()), shader = Integer.reverseBytes(f.readInt());
             if (!new String(magic, StandardCharsets.US_ASCII).equals("M7X1")) return null;
-            if (menu <= 0 || menu > 1 << 16 || shader <= 0 || menu + shader > end) return null;
+            if (menu <= 0 || menu > 1 << 16 || shader < 0 || menu + shader > end) return null;
             f.seek(end - shader - menu);
             byte[] text = new byte[(int) menu];
             f.readFully(text);
@@ -63,6 +63,20 @@ public final class MenuPack {
         } catch (IOException | RuntimeException e) {
             return null;
         }
+    }
+
+    /** The settings of all these files as one: the first is the engine's pack, and the
+     *  others hold settings for the title itself. Null when there are none. */
+    static MenuPack read(File first, File... others) {
+        MenuPack all = read(first);
+        for (File f : others) {
+            MenuPack more = read(f);
+            if (more == null) continue;
+            more.settings.removeIf(s -> !s.own);
+            if (all == null) all = more;
+            else all.settings.addAll(more.settings);
+        }
+        return all == null || all.settings.isEmpty() ? null : all;
     }
 
     /** "setting, key, name", then its choices: "id, value, name, help"; tabs between.

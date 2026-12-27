@@ -392,6 +392,15 @@ struct Ppu {
   size_t extraObjectCount;
   uint16_t objectColors[kPpuBufWidth];
   uint64_t objectOrder[kPpuBufWidth];
+  /* Replacement colours for native sprites (sprite_art.h): 128 pictures as the
+   * sprites show on screen, w * h of RGB15 with bit 15 where they apply, or
+   * NULL for a sprite as it is. objectArtFrame renews them before the first
+   * line of a picture. Presentation only: palette numbers, priority, windows
+   * and math stay the sprite's own. */
+  const uint16_t *const *objectArt;
+  void (*objectArtFrame)(void *context, struct Ppu *ppu);
+  void *objectArtContext;
+  int objectArtLine;
   /* Per-source isolated priority pixels for generic host-overlay captures. */
   PpuPixelPrioBufs overlayBuffers[kPpuOverlaySource_Count];
   PpuOverlayCapture overlayCaptures[kPpuOverlaySource_Count];
@@ -459,6 +468,8 @@ SNESRECOMP_PPU_LAYOUT_ASSERT(PPU_SAVESTATE_REGS_SIZE == sizeof(SnesRenderRegiste
 #define SPRITE_PRIO_TO_PRIO(prio, level6) (((prio) * 4 + 2) * 16 + 4 + (level6 ? 2 : 0))
 #define SPRITE_PRIO_TO_PRIO_HI(prio) ((prio) * 4 + 2)
 
+/* Where a sprite is and its size, as the renderer sees it. */
+void PpuSpriteGeometry(Ppu *ppu, int slot, int *x, int *y, int *w, int *h);
 void PpuSetExtraObjects(Ppu *ppu, const PpuExtraObject *objects, size_t count);
 /* Shared by the PPU and title renderers. Existing native objects must publish
  * order=(((slot-first_slot)&127)<<32), transparent pixels UINT64_MAX, and colors=0. x0 is the
@@ -468,7 +479,7 @@ bool PpuComposeExtraObjects(const PpuExtraObject *objects, size_t count,
     uint16_t *depth, uint16_t *colors, uint64_t *order);
 static inline uint16_t PpuPixelColor(const Ppu *ppu, uint16_t pixel, size_t x) {
   unsigned layer=(pixel>>8)&15;
-  if (ppu->extraObjectCount && (layer==4 || layer==6) &&
+  if ((ppu->extraObjectCount || ppu->objectArt) && (layer==4 || layer==6) &&
       (ppu->objectColors[x]&0x8000)) return ppu->objectColors[x]&0x7fff;
   return ppu->cgram[pixel&255];
 }
