@@ -48,6 +48,8 @@ public class GameMenu extends View {
         void quitGame();
         /** The port draws a wider picture itself: offer it as a screen shape. */
         default boolean hasWidescreen() { return false; }
+        /** Its wider picture can also take the screen's own shape. */
+        default boolean hasFullScreen() { return false; }
         /** The port reports its effects (SoundTimingFrame): offer the readout. */
         default boolean hasSoundTiming() { return false; }
         /** The title draws a map of the area with a button of its own: offer it. */
@@ -118,9 +120,9 @@ public class GameMenu extends View {
     private static final String[] SHADERS = { "Off", "Sharp Shimmerless", "CRT Easymode", "CRT GDV Trinitron" };
     /** runner/assets/shaders; stored by name, so the list can change. */
     private static final String[] SHADER_FILES = { "", "sharp-shimmerless", "crt-easymode", "crt-gdv-mini-ultra-trinitron" };
-    private static final String[] SHAPES = { "4:3 (TV)", "8:7 (square pixels)", "Stretched", "16:9 (widescreen)" };
-    /** SnesDisplayAspect, -1 = stretched, 3 = widescreen; stored by position. */
-    private static final int[] SHAPE_VALUES = { 0, 1, -1, 3 };
+    private static final String[] SHAPES = { "4:3 (TV)", "8:7 (square pixels)", "Stretched", "16:9 (widescreen)", "Full screen" };
+    /** SnesDisplayAspect, -1 = stretched, 3 = widescreen, 4 = the screen's shape; stored by position. */
+    private static final int[] SHAPE_VALUES = { 0, 1, -1, 3, 4 };
     private static final int[] SPEEDS = { 1, 2, 3, 4 };
     private static final int[] VOLUMES = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
     private static final int[] SIZES = { 60, 70, 80, 90, 100, 110, 120, 130, 140 };
@@ -224,7 +226,7 @@ public class GameMenu extends View {
 
     // ---- choices ----
 
-    private int shapes() { return host.hasWidescreen() ? SHAPES.length : SHAPES.length - 1; }
+    private int shapes() { return !host.hasWidescreen() ? 3 : host.hasFullScreen() ? 5 : 4; }
 
     private int shape() {
         int s = prefs.getInt("shape", 0);

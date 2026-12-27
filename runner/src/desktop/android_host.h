@@ -19,7 +19,7 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
   kSnesAndroid_Volume,      /* value = 0..100 */
   kSnesAndroid_ShowFps,     /* value = 0 or 1 */
   kSnesAndroid_Screen,      /* value = SnesDisplayAspect, -1 = stretched,
-                               * or kSnesAndroidScreen_Wide */
+                               * or kSnesAndroidScreen_Wide or _Full */
   kSnesAndroid_Shader,      /* text = preset path, "" = none */
   kSnesAndroid_SoundTiming, /* value = 0 or 1, text = the output's name */
   kSnesAndroid_AudioOutput, /* the sound moved; text = the new output's name */
@@ -30,7 +30,8 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
                              * soft variant, 8-11 sky, 12-15 sprites (see SnesHdLook),
                              * 16 light, 17 use the art, 20-27 beams */
 } SnesAndroidCommand;
-enum { kSnesAndroidScreen_Wide = 3 };  /* the port's own wide picture */
+/* The port's own wide picture: 16:9, or as wide as the screen. */
+enum { kSnesAndroidScreen_Wide = 3, kSnesAndroidScreen_Full = 4 };
 typedef struct SnesAndroidRequest {
   int sequence, command, value;
   char text[256];

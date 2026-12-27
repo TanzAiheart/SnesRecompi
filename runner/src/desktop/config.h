@@ -137,6 +137,9 @@ typedef struct Config {
   // Render genuine extra PPU columns to match the current display aspect.
   // This is host presentation state, not emulated game state.
   bool widescreen;
+  /* With widescreen: fill the output's shape instead of 16:9 (the Android menu's
+   * Full screen). A port reads it in its prepare_frame. Not in config.ini. */
+  bool widescreen_fill;
   bool display_perf_title;
   /* [General] RetroAchievements: Casual achievements. On by default; the host
    * still starts the client only when a sign-in token is stored beside the

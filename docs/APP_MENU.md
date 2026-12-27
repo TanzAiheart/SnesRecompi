@@ -44,7 +44,10 @@ port that returns true from `hasReports()`.
 A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
 true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
 `g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
-`widescreen_off_by_default` too, or a new `config.ini` starts wide.
+`widescreen_off_by_default` too, or a new `config.ini` starts wide. If it also returns true
+from `hasFullScreen()`, there is **Full screen** as well, which sets
+`g_config.widescreen_fill` too: `prepare_frame` then picks a width that fits the
+drawable size it is given, and `compute_viewport` places it.
 
 A port can let the player add a pack with looks for its Mode 7 scenes, and returns that file
 from `pack()`. The Display tab then has the settings that are in the pack, and explains the
