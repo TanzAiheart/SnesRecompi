@@ -418,7 +418,9 @@ typedef struct SnesDesktopHostGame {
    * own present-return times) instead of the dispatch time. A present that
    * would land on a refresh that already has one waits instead. Turbo,
    * unpaced, DisableFrameDelay, netplay, capture, dummy video and the
-   * software renderer keep the timer-paced decoupled path. NULL or zero:
+   * software renderer keep the timer-paced decoupled path, and so does a
+   * display whose wait slows the game: the host sees that by itself and lets
+   * the timer pace instead. NULL or zero:
    * the timer-paced path at swap interval 0, exactly as before. */
   int (*presentation_vsync)(void);
 

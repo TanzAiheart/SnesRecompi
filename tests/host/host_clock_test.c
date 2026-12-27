@@ -851,6 +851,52 @@ int main(void) {
     assert(f.fallbacks == n);
   }
 
+  /* Vsync-aligned presentation that slows the game: to the timer. */
+  {
+    const double want = 1.0 / SNES_HOST_NTSC_HZ;
+    SnesHostAlignedFallback f;
+    /* Full speed (a 60 Hz display, 0.16% slow) with jitter and a 150 ms hitch
+     * every two seconds: never engages. */
+    snes_host_aligned_fallback_reset(&f);
+    double t = 1;
+    for (int i = 0; i < 36000; ++i) {
+      t += 1.0 / 60 + (rnd() - 0.5) * 2e-3 + (i % 120 ? 0 : 0.15);
+      assert(!snes_host_aligned_fallback_note(&f, t, want));
+      assert(!snes_host_aligned_fallback_update(&f, t));
+    }
+    /* Lag frames take longer and are not slow; pauses are not measured. */
+    snes_host_aligned_fallback_reset(&f);
+    for (int i = 0; i < 6000; ++i) {
+      int periods = i % 3 ? 1 : 3;
+      t += periods * want + (i % 20 ? 0 : 1.0);
+      assert(!snes_host_aligned_fallback_note(&f, t, periods * want));
+    }
+    /* 20 ms a frame: the timer after about two seconds, one more try 30 s
+     * later, then the timer for good. */
+    snes_host_aligned_fallback_reset(&f);
+    int slow = 0, engaged = 0, first = 0;
+    for (double end = t + 3600; t < end;) {
+      if (snes_host_aligned_fallback_update(&f, t)) { t += want; continue; }
+      t += 0.020;
+      ++slow;
+      if (!snes_host_aligned_fallback_note(&f, t, want)) continue;
+      if (!engaged++) first = slow;
+      assert(fabs(f.speed - want / 0.020) < 1e-6);
+    }
+    printf("aligned fallback: engaged after %d slow frames; %d slow frames in an hour\n",
+           first, slow);
+    assert(first == 91 && engaged == 2 && slow == 182 && isinf(f.until));
+    /* A slow stretch that passes: the retry holds, and a later one gets its
+     * own second chance. */
+    snes_host_aligned_fallback_reset(&f);
+    for (int i = 0; i < 91; ++i) snes_host_aligned_fallback_note(&f, t += 0.020, want);
+    assert(f.until > 0 && isfinite(f.until));
+    while (snes_host_aligned_fallback_update(&f, t)) t += want;
+    for (int i = 0; i < 6000; ++i) assert(!snes_host_aligned_fallback_note(&f, t += want, want));
+    for (int i = 0; i < 121 && !f.until; ++i) snes_host_aligned_fallback_note(&f, t += 0.020, want);
+    assert(f.until > 0 && isfinite(f.until));
+  }
+
   puts("host_clock: all checks passed");
   return 0;
 }

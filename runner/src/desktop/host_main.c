@@ -904,15 +904,18 @@ static bool FramePacingLockAllowed(void) {
          g_config.output_method != kOutputMethod_SDLSoftware;
 }
 
+/* The timer paces for a while, or for good, when waiting for the display
+ * made the game run slow. */
+static SnesHostAlignedFallback g_aligned_fallback;
 /* Vsync-aligned decoupled presentation (presentation_vsync hook,
  * docs/SMOOTH_MOTION.md): swap interval 1, one present per refresh, alpha
  * for the predicted scanout. Only in paced real-time play on a presenter
- * that can wait for the display; everything else keeps the timer-paced
- * decoupled path. The main loop also requires !capture_mode
- * (paced_realtime). */
+ * that can wait for the display, while the game keeps its speed that way;
+ * everything else keeps the timer-paced decoupled path. The main loop also
+ * requires !capture_mode (paced_realtime). */
 static bool PresentationAligned(void) {
   return g_game->presentation_vsync && PresentationDecoupled() &&
-         g_game->presentation_vsync() != 0 &&
+         g_game->presentation_vsync() != 0 && !(g_aligned_fallback.until > 0) &&
          !g_config.disable_frame_delay && !g_turbo && !g_unpaced &&
          !g_present_unseen && !g_netplay_session &&
          g_config.output_method != kOutputMethod_SDLSoftware;
@@ -1335,6 +1338,37 @@ int snesrecomp_get_vsync(void)
     return (int)g_config.vsync;
 }
 
+/* Vsync-aligned presentation: end a hold that is over, and give the display a
+ * fresh chance when it changed (another rate, fullscreen or windowed). */
+static void UpdateAlignedFallback(double now) {
+    static double refresh;
+    static bool fullscreen;
+    const double hz = DisplayRefreshPrecise();
+    const bool full = g_window && (SDL_GetWindowFlags(g_window) &
+        (SNESRECOMP_SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_FULLSCREEN)) != 0;
+    if (hz != refresh || full != fullscreen) {
+        refresh = hz;
+        fullscreen = full;
+        snes_host_aligned_fallback_reset(&g_aligned_fallback);
+    }
+    snes_host_aligned_fallback_update(&g_aligned_fallback, now);
+}
+
+/* Once per game frame. `aligned`: the display paced it. */
+static void NoteAlignedSpeed(bool aligned, double periods) {
+    if (!aligned) {
+        snes_host_aligned_fallback_idle(&g_aligned_fallback);
+        return;
+    }
+    if (!(periods >= 1)) periods = 1;
+    if (!snes_host_aligned_fallback_note(&g_aligned_fallback, MonotonicSeconds(),
+                                         periods / g_simulation_hz)) return;
+    host_report_breadcrumb("presentation: waiting for the display slowed the game to %.1f "
+        "frames a second (want %.1f, display reports %.3f Hz); timer pacing %s",
+        g_aligned_fallback.speed * g_simulation_hz, g_simulation_hz, DisplayRefreshPrecise(),
+        isfinite(g_aligned_fallback.until) ? "for 30 s" : "until the display changes");
+}
+
 /* Follow display changes as well as turbo without replacing the saved setting.
  * Reconfigure only when the effective interval changes. */
 static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
@@ -1353,6 +1387,7 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
     }
     if (g_vsync_fallback.until > 0 && !snes_host_vsync_fallback_update(&g_vsync_fallback, now))
         host_report_breadcrumb("frame pacing: vsync back on after %.0f s off", g_vsync_fallback.backoff);
+    if (g_game->presentation_vsync) UpdateAlignedFallback(now);
     UpdateFramePacingLock(now);
     ApplyPresentHardSync();
     ReportFrameDelay();
@@ -1368,7 +1403,7 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
             else
                 host_report_breadcrumb("presentation: timer-paced at swap interval 0%s",
                     g_game->presentation_vsync()
-                        ? " (turbo, unpaced, netplay or this presenter)" : "");
+                        ? " (turbo, unpaced, netplay, this presenter or a slowed game)" : "");
         }
     }
     int interval = VSyncInterval();
@@ -10190,6 +10225,8 @@ error_reading:;
     }
     else
       snes_host_clock_reset(&video_clock, MonotonicSeconds(), PacingHz(), presentation_hz);
+    if (game->presentation_vsync)
+      NoteAlignedSpeed(paced_aligned && !stalled, RtlLastFramePeriods());
     bool final_frame = run_frames && frameCtr >= run_frames;
     if (!g_snes->disableRender && !stalled && paced_aligned && !final_frame) {
       /* Present now if this refresh has none yet; else the loop's next pass

@@ -285,6 +285,38 @@ bool snes_host_vsync_presented(SnesHostVblankEstimator *e, double dispatched_at,
 double snes_host_vsync_margin(double margin, double period, double scanout,
                               double returned_at);
 
+/* When waiting for the display costs game speed. A display may hold each
+ * present longer than a game frame (a player's 200 Hz display: about 20 ms),
+ * and then the game runs slow for as long as presents are vsync-aligned. A
+ * missed refresh is no sign of that: at 240 Hz a present may take three and
+ * the game still keep its speed. So this watches the game's own speed, and
+ * after SLOW_WINDOWS windows in a row under MIN_SPEED (about 1.5 s) hands
+ * the presents to the timer. It tries the display once more after RETRY
+ * seconds, in case something else was slow; a second fallback within
+ * SNES_HOST_PACING_STABLE of that stays until the caller resets it. */
+#define SNES_HOST_ALIGNED_WINDOW 30
+#define SNES_HOST_ALIGNED_SLOW_WINDOWS 3
+#define SNES_HOST_ALIGNED_MIN_SPEED 0.95
+#define SNES_HOST_ALIGNED_RETRY 30.0
+typedef struct SnesHostAlignedFallback {
+  double window_start, last;   /* game frames: first and last of the window, 0 none */
+  double expected;             /* what the window's frames should have taken, s */
+  double speed;                /* of the last full window, 1 = full speed */
+  unsigned frames, slow_windows;
+  double until;                /* timer until then (INFINITY: for good), 0 not in force */
+  double retried_at;           /* when the display last got another try, 0 never */
+} SnesHostAlignedFallback;
+void snes_host_aligned_fallback_reset(SnesHostAlignedFallback *f);
+/* Start the measurement over (a frame that was not paced by the display). */
+void snes_host_aligned_fallback_idle(SnesHostAlignedFallback *f);
+/* In force at `now`? Ends the hold when it is over. */
+bool snes_host_aligned_fallback_update(SnesHostAlignedFallback *f, double now);
+/* Note one completed game frame; `expected_period` is the game's period times
+ * the periods the frame spanned. A gap over 0.25 s (a menu, a dragged window)
+ * starts over. Returns true when this frame engages the fallback. */
+bool snes_host_aligned_fallback_note(SnesHostAlignedFallback *f, double now,
+                                     double expected_period);
+
 
 /* ---- Automatic frame delay ([General] AutoFrameDelay) ---------------------
  *
