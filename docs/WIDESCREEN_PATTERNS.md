@@ -348,7 +348,10 @@ register `WsGuardProvide` in its place:
   reaches it. On a map 512 pixels wide or more, a margin cell that held the
   map's own tile and then changes in place was drawn over; a streamer writing
   the next column there is told apart, because that tile is the map's own one
-  map width away. Off by default: proved by the unit test, not yet in a game.
+  map width away. Off by default, and measure before turning it on: on Breath of
+  Fire (165 saves, a 545-frame walk each) it was better than the plain guard in
+  none and worse in 4. It keeps a tile from another animation step, or one the
+  game replaces before it comes on screen.
 
 Measured on Breath of Fire at 16:9: 69 saves, a 510-frame walk each, 6.0 million
 side tiles compared with what the game itself drew in the same place. With the
