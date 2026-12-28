@@ -2128,7 +2128,7 @@ SNESRECOMP_TIER2_VERBOSE=1: print the path of the per-run tier-2 coverage manife
 
 `SNESRECOMP_TIMING_HORIZON` (CMake, default `ON` since 2026-12-07; `OFF` compiles it out) compiles in a timing horizon: per-instruction timing work that provably does nothing is skipped or reduced to the stores it would make. Compiled out, every path is the reference one. Compiled in, the environment variable of the same name selects `0` (the reference path), `1` (the default) or `verify`, which runs the full path ...
 
-- Description from: first doc mention, [docs/PERFORMANCE.md:230](../docs/PERFORMANCE.md#L230)
+- Description from: first doc mention, [docs/PERFORMANCE.md:233](../docs/PERFORMANCE.md#L233)
 - Values (inferred from the read): enabled by a value starting with `0`; values `verify`
 - Read as: `const char *e = getenv("SNESRECOMP_TIMING_HORIZON");`
 - Read at: [runner/src/common_cpu_infra.c:1309](../runner/src/common_cpu_infra.c#L1309)
