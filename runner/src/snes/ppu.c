@@ -1993,24 +1993,32 @@ static uint16 PpuReadTilemapEntry(Ppu *ppu, uint layer, int tx, int ty) {
   return PpuRenderVram(ppu)[PpuTilemapWordAddress(ppu, layer, tx, ty)];
 }
 
-/* The picture's colour for a background dot (sprite_art.h). The dot is looked
- * up again from the scroll; where a layer policy moved it, its colour number
- * does not agree and it stays as it is. */
-uint16_t PpuTileArtColor(const Ppu *ppu, uint16_t pixel, size_t x) {
+/* A background dot's picture (sprite_art.h), or NULL. The dot is looked up
+ * again from the scroll; where a layer policy moved it, its colour number does
+ * not agree and it stays as it is. */
+static inline const uint16_t *PpuTileArtDot(const Ppu *ppu, const uint16_t (*pictures)[64],
+                                            uint16_t pixel, size_t x) {
   const unsigned layer = (pixel >> 8) & 15;
   const int sx = (int)x - kPpuLineBorder + ppu->hScroll[layer], sy = ppu->tileArtLine + ppu->vScroll[layer];
   const uint16 *vram = PpuRenderVram(ppu);
   const unsigned word = vram[PpuTilemapWordAddress((Ppu *)ppu, layer, sx >> 3, sy >> 3)];
   const unsigned at = (PPU_bgTileAdr(ppu, layer) + (word & 0x3ff) * 16) & 0x7fff, palette = word >> 10 & 7;
   const unsigned art = ppu->tileArt[(at >> 4) * 8 + palette];
-  if (art) {
-    const unsigned tx = word & 0x4000 ? 7 - (sx & 7) : sx & 7, ty = word & 0x8000 ? 7 - (sy & 7) : sy & 7;
-    const unsigned a = vram[at + ty] >> (7 - tx), b = vram[at + ty + 8] >> (7 - tx);
-    const unsigned dot = (a & 1) | (a >> 7 & 2) | (b & 1) << 2 | (b >> 7 & 2) << 2;
-    const unsigned color = ppu->tileArtColors[art - 1][ty * 8 + tx];
-    if (dot && (pixel & 255) == palette * 16 + dot && (color & 0x8000)) return color & 0x7fff;
-  }
-  return ppu->cgram[pixel & 255];
+  if (!art) return NULL;
+  const unsigned tx = word & 0x4000 ? 7 - (sx & 7) : sx & 7, ty = word & 0x8000 ? 7 - (sy & 7) : sy & 7;
+  const unsigned a = vram[at + ty] >> (7 - tx), b = vram[at + ty + 8] >> (7 - tx);
+  const unsigned dot = (a & 1) | (a >> 7 & 2) | (b & 1) << 2 | (b >> 7 & 2) << 2;
+  return dot && (pixel & 255) == palette * 16 + dot ? &pictures[art - 1][ty * 8 + tx] : NULL;
+}
+
+uint16_t PpuTileArtColor(const Ppu *ppu, uint16_t pixel, size_t x) {
+  const uint16_t *color = PpuTileArtDot(ppu, ppu->tileArtColors, pixel, x);
+  return color && (*color & 0x8000) ? *color & 0x7fff : ppu->cgram[pixel & 255];
+}
+
+uint16_t PpuTileArtBelow(const Ppu *ppu, uint16_t pixel, size_t x) {
+  const uint16_t *below = (pixel >> 8 & 15) < 2 ? PpuTileArtDot(ppu, ppu->tileArtBelow, pixel, x) : NULL;
+  return below ? *below : 0;
 }
 
 /* Capture a native-width Mode 1 4bpp layer independently of the compositor.
@@ -3327,6 +3335,17 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
               r += r2;
               g += g2;
               b += b2;
+              if (ppu->tileArt && ppu->tileArtBelow) {
+                const uint32 under[2] = {
+                  PpuTileArtBelow(ppu, pixel, i),
+                  math_enabled_cur & 0x100 ? PpuTileArtBelow(ppu, ppu->bgBuffers[1].data[i], i) : 0 };
+                for (int s = 0; s < 2; s++) {
+                  const uint32 r3 = under[s] & 0x1f, g3 = (under[s] >> 5) & 0x1f, b3 = (under[s] >> 10) & 0x1f;
+                  r = r > r3 ? r - r3 : 0;
+                  g = g > g3 ? g - g3 : 0;
+                  b = b > b3 ? b - b3 : 0;
+                }
+              }
             }
           }
           dst[0] = color_map[b] | color_map[g] << 8 | color_map[r] << 16;

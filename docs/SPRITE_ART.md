@@ -16,6 +16,11 @@ player adds. It works in every background mode but 7, whose maps have their own
   tilemaps are searched once a picture; only a picture that shows one pays for it. A dot
   whose colour number doesn't agree with the map, because a layer policy moved it, stays
   as it is.
+- **Tiles below black.** Kind 2 is a background tile only, and only in the very palette
+  it was made with, or one that dims from it on screen, so a plain tile can have art in one scene and nowhere else. Where the
+  screens are added, what its change takes below black comes off the sum: a layer drawn as
+  light can have dark outlines over the layer it is added to. A reader without it leaves
+  such a tile as it is.
 - **The text layer.** Titles type messages into Mode 1's third layer, so there is no
   end to its tiles. Its art is a list of rules instead: the change to a dot by the colour
   numbers of the 12 dots around it, or the 8, the 4, or by its own, the closest rule the

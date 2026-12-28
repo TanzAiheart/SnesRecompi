@@ -11,7 +11,7 @@ enum { kSlots = 128, kMaxSize = 64, kTable = 512, kMaxPieces = 128, kTiles = 204
 typedef struct Piece { int16_t x, y; uint8_t size, slot, flip; uint64_t hash; } Piece;
 typedef struct Drawing {
   uint32_t palette, first; /* of its pieces */
-  uint16_t w, h, pieces;
+  uint16_t w, h, pieces, kind;
   const uint8_t *change;
 } Drawing;
 typedef struct Entry { uint64_t hash; uint32_t drawing; uint16_t piece; } Entry;
@@ -36,8 +36,10 @@ struct SnesSpriteArt {
   /* Drawings that are a background tile too. */
   Entry *tiles;
   uint32_t tile_count;
-  uint16_t tile_art[kTiles * 8], tile_colors[kPictures][64];
+  uint16_t tile_art[kTiles * 8], tile_colors[kPictures][64], tile_below[kPictures][64];
   uint8_t tile_seen[kTiles * 8];
+  /* Whether a tile of kind 2 has its art in this picture, and had in the last. */
+  bool own_now, own_before;
   Live live[kSlots];
   int16_t place[kTable];
   uint16_t colors[kSlots][kMaxSize * kMaxSize];
@@ -140,7 +142,8 @@ static bool Read(SnesSpriteArt *art, size_t size) {
       if (d->palette >= art->palette_count || !d->pieces || d->pieces > kMaxPieces || !d->w ||
           !d->h || d->w > 512 || d->h > 512 ||
           (size_t)(end - p) < (size_t)d->pieces * 16 + 2u * d->w * d->h) return false;
-      if (kind == 1) {
+      d->kind = (uint16_t)kind;
+      if (kind == 1 || kind == 2) {
         if (d->pieces != 1 || d->w != 8 || d->h != 8 || p[4] != 8) return false;
         if (pass) art->tiles[tile] = (Entry){ U32(p + 8) | (uint64_t)U32(p + 12) << 32, i, 0 };
         tile++;
@@ -153,7 +156,8 @@ static bool Read(SnesSpriteArt *art, size_t size) {
         q->hash = U32(p + 8) | (uint64_t)U32(p + 12) << 32;
         if (q->x < 0 || q->y < 0 || !q->size || q->size > kMaxSize || q->x + q->size > d->w ||
             q->y + q->size > d->h) return false;
-        art->index[at] = (Entry){ q->hash, i, (uint16_t)j };
+        /* Kind 2 is no sprite: 0 is a hash none has. */
+        art->index[at] = (Entry){ kind == 2 ? 0 : q->hash, i, (uint16_t)j };
       }
       d->change = p;
       p += 2u * d->w * d->h;
@@ -279,13 +283,27 @@ static const int *Gain(SnesSpriteArt *art, const Ppu *ppu, uint32_t palette, uns
   return art->gains[at].gain;
 }
 
+static int Moved(unsigned color, unsigned change, const int *gain, int i) {
+  const int step = (int)(change >> (5 * i) & 31), by = (step ^ 16) - 16;
+  return Channel(color, i) + (by * gain[i] + (by < 0 ? -128 : 128)) / 256;
+}
+
 /* `color` with the art's change; `live` palettes count from the backgrounds'. */
 static uint16_t Changed(unsigned color, unsigned change, const int *gain) {
   unsigned out = 0x8000;
   for (int i = 0; i < 3; i++) {
-    const int step = (int)(change >> (5 * i) & 31), by = (step ^ 16) - 16;
-    const int n = Channel(color, i) + (by * gain[i] + (by < 0 ? -128 : 128)) / 256;
+    const int n = Moved(color, change, gain, i);
     out |= (unsigned)(n < 0 ? 0 : n > 31 ? 31 : n) << (5 * i);
+  }
+  return (uint16_t)out;
+}
+
+/* How far below black that is, per channel. */
+static uint16_t Below(unsigned color, unsigned change, const int *gain) {
+  unsigned out = 0;
+  for (int i = 0; i < 3; i++) {
+    const int n = Moved(color, change, gain, i);
+    out |= (unsigned)(n >= 0 ? 0 : n < -31 ? 31 : -n) << (5 * i);
   }
   return (uint16_t)out;
 }
@@ -348,7 +366,7 @@ static void Dress(SnesSpriteArt *art, const Ppu *ppu, const Drawing *d, int x, i
 }
 
 /* One background tile in one palette: its picture's number plus one, or 0. */
-static unsigned Tile(SnesSpriteArt *art, const Ppu *ppu, unsigned tile, unsigned palette, unsigned used) {
+static unsigned Tile(SnesSpriteArt *art, Ppu *ppu, unsigned tile, unsigned palette, unsigned used) {
   const uint16_t *v = &ppu->vram[tile * 16], *live = &ppu->cgram[palette * 16];
   uint64_t hash = 0xcbf29ce484222325u;
   for (unsigned i = 0; i < 16; i++) hash = (hash ^ v[i]) * 0x100000001b3u;
@@ -363,19 +381,29 @@ static unsigned Tile(SnesSpriteArt *art, const Ppu *ppu, unsigned tile, unsigned
     const Drawing *d = &art->drawings[art->tiles[lo].drawing];
     const uint16_t *a = art->palettes[d->palette][art->pieces[d->first].slot];
     int far = 0;
+    bool dimmed = true;
     for (int c = 1; c < 16; c++)
-      for (int i = 0; i < 3; i++) far += abs(Channel(a[c], i) - Channel(live[c], i));
+      for (int i = 0; i < 3; i++) {
+        const int by = Channel(a[c], i) - Channel(live[c], i);
+        far += abs(by);
+        dimmed &= by >= 0;
+      }
+    /* Its own colours only, or a fade of them that it was there for. */
+    if (d->kind == 2 && far && !(dimmed && art->own_before)) continue;
     if (!best || far < best_far) { best = d; best_far = far; }
   }
   if (!best) return 0;
+  art->own_now |= best->kind == 2;
   const int *gain = Gain(art, ppu, best->palette, art->pieces[best->first].slot, palette);
-  uint16_t *out = art->tile_colors[used];
+  uint16_t *out = art->tile_colors[used], *below = art->tile_below[used];
   for (unsigned y = 0; y < 8; y++)
-    for (unsigned x = 0; x < 8; x++, out++) {
+    for (unsigned x = 0; x < 8; x++, out++, below++) {
       const unsigned a = v[y] >> (7 - x), b = v[y + 8] >> (7 - x);
       const unsigned dot = (a & 1) | (a >> 7 & 2) | (b & 1) << 2 | (b >> 7 & 2) << 2;
       const unsigned change = U16(best->change + 2 * (y * 8 + x));
       *out = dot && (change & 0x8000) ? Changed(live[dot], change, gain) : 0;
+      *below = *out && best->kind == 2 ? Below(live[dot], change, gain) : 0;
+      if (*below) ppu->tileArtBelow = (const uint16_t (*)[64])art->tile_below;
     }
   return used + 1;
 }
@@ -492,8 +520,11 @@ static void Frame(void *context, Ppu *ppu) {
   memset(art->gains, 0, sizeof(art->gains));
   art->count_shown = art->count_art = 0;
   ppu->tileArt = NULL;
+  ppu->tileArtBelow = NULL;
   ppu->textArt = art->rules ? Text : NULL;
   art->frame++;
+  art->own_before = art->own_now;
+  art->own_now = false;
   memset(art->text_gains, 0, sizeof(art->text_gains));
   /* A Mode 7 map's sprites have their own art (mode7_art.h). */
   if (PPU_mode(ppu) == 7 || PPU_objInterlace(ppu)) return;
@@ -547,5 +578,6 @@ void SnesSpriteArtBind(SnesSpriteArt *art, Ppu *ppu) {
   ppu->objectArtFrame = art ? Frame : NULL;
   ppu->objectArtContext = art;
   ppu->tileArt = NULL;
+  ppu->tileArtBelow = NULL;
   ppu->textArt = NULL;
 }

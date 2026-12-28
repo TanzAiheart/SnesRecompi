@@ -406,6 +406,9 @@ struct Ppu {
    * when no tile in use has one. objectArtFrame sets it. */
   const uint16_t *tileArt;
   const uint16_t (*tileArtColors)[64];
+  /* How far below black a picture's dots go, or NULL when none does. Where the
+   * screens are added, it comes off the sum. */
+  const uint16_t (*tileArtBelow)[64];
   int tileArtLine;
   /* And for the text layer, Mode 1's third: the colour of one of its dots by
    * its place on the layer. PpuDrawBackground_2bpp notes the places; the row is
@@ -490,6 +493,7 @@ bool PpuComposeExtraObjects(const PpuExtraObject *objects, size_t count,
     int y, int x0, size_t width, unsigned first_slot,
     uint16_t *depth, uint16_t *colors, uint64_t *order);
 uint16_t PpuTileArtColor(const Ppu *ppu, uint16_t pixel, size_t x);
+uint16_t PpuTileArtBelow(const Ppu *ppu, uint16_t pixel, size_t x);
 static inline uint16_t PpuPixelColor(const Ppu *ppu, uint16_t pixel, size_t x) {
   unsigned layer=(pixel>>8)&15;
   if (ppu->tileArt && layer<2) return PpuTileArtColor(ppu, pixel, x);

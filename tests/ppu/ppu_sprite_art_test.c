@@ -157,6 +157,48 @@ int main(void) {
   Draw(1);
   assert(!ppu->tileArt && !memcmp(picture[0], picture[1], sizeof picture[0]));
   SnesSpriteArtDestroy(art);
+
+  /* Kind 2: a tile only, in its own colours only, and below black it takes from
+   * the layer it is added to. Tile 1, 16 less, over tile 2 on the other screen. */
+  file[8 + 8 + 256 + 10] = 2;
+  for (int i = 0; i < 64; i++) file[size - 128 + (size_t)i * 2] = 0x10, file[size - 127 + (size_t)i * 2] = 0x80;
+  art = SnesSpriteArtParse(file, size);
+  assert(art);
+  ppu->hScroll[0] = ppu->hScroll[1] = 0; ppu->vScroll[0] = ppu->vScroll[1] = 0;
+  ppu->screenEnabled[0] = 0x11; ppu->screenEnabled[1] = 2; ppu->bgXsc[1] = 0x48;
+  ppu->vram[0x4800 + 5 * 32 + 6] = 2 | 3 << 10;
+  ppu->cgwsel = 2; ppu->cgadsub = 1;
+  Draw(0);
+  SnesSpriteArtBind(art, ppu);
+  Draw(1);
+  row = 41;
+  assert(Red(At(0, 48, row)) == 26 && Red(At(1, 48, row)) == 10);
+  assert(Red(At(0, 55, row)) == 31 && Red(At(1, 55, row)) == 20);
+  assert(Red(At(1, 64, row)) == 4 && !At(1, 71, row));   /* over nothing: black, no less */
+  assert(At(0, 40, top + 1) == At(1, 40, top + 1));      /* tile 1 as a sprite */
+  ppu->screenEnabled[0] = 2; ppu->screenEnabled[1] = 1; ppu->cgadsub = 2;
+  Draw(1);
+  assert(Red(At(1, 48, row)) == 10 && Red(At(1, 55, row)) == 20); /* the other way round */
+  ppu->screenEnabled[0] = 1; ppu->screenEnabled[1] = 0; ppu->cgadsub = 0;
+  ppu->cgram[3 * 16 + 2]++;                              /* not its colours */
+  Draw(1);
+  assert(!ppu->tileArt && Red(At(1, 48, row)) == 10);
+  static const uint16_t dim[4] = { 0, 5, 10, 8 };
+  memcpy(&ppu->cgram[3 * 16], dim, sizeof dim);          /* dimmer, but not on screen before */
+  Draw(1);
+  assert(!ppu->tileArt && Red(At(1, 48, row)) == 5);
+  memcpy(&ppu->cgram[3 * 16], colors, sizeof colors);
+  Draw(1);
+  memcpy(&ppu->cgram[3 * 16], dim, sizeof dim);          /* a fade takes it along */
+  Draw(1);
+  assert(ppu->tileArt && !Red(At(1, 48, row)) && Red(At(1, 55, row)) == 2);
+  memcpy(&ppu->cgram[3 * 16], colors, sizeof colors);
+  SnesSpriteArtSetStrength(art, 50);
+  Draw(1);
+  assert(Red(At(1, 48, row)) == 2);
+  ppu->cgwsel = 0;
+  SnesSpriteArtBind(NULL, ppu);
+  SnesSpriteArtDestroy(art);
   /* The text layer: a rule by a dot's surroundings wins over the one by the dot
    * alone, on the main and the sub screen, and a row of the layer may be typed anew. */
   ppu_reset(ppu);
