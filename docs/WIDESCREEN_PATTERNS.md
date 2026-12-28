@@ -576,8 +576,9 @@ opened windows) apart from the wrong ones. Over many save states:
 
 It exits 1 when a layer is wrong. `--allow BG3` accepts a wanted difference. It
 checks the PPU's own lines: not what a port paints over the finished frame, and not
-lines drawn apart from it (smooth motion, a zoomed-out view). A frame takes about
-three times as long to draw while it is on.
+lines drawn apart from it (smooth motion, a zoomed-out view). In a frame wider than
+512 columns it trusts the full sprite X a port gives (`PpuWsSetOamFullX`), so a wrong
+one goes unseen there. A frame takes about three times as long to draw while it is on.
 
 **The top row.** `snes_beam_frame_driver_draw_ppu_frame_observed` calls the port after
 each line is drawn. A port that decides to widen on line 1 has to draw that line once

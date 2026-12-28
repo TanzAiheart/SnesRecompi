@@ -15,7 +15,7 @@ unsigned char g_snesrecomp_last_hdmaen;
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
 
-enum { kExtra = 40, kWide = 256 + 2 * kExtra, kLines = 32 };
+enum { kExtra = 40, kFar = 270, kWide = 256 + 2 * kFar, kLines = 32 };
 static Ppu *s_ppu;
 static uint32_t s_pixels[240 * kWide], s_plain[240 * kWide];
 
@@ -130,6 +130,24 @@ int main(void) {
   s_ppu->hScroll[0] = 16;
   PpuSetWidescreenLayerWorldMirrorBand(s_ppu, 0, 1, 33, 0, 256);
   Expect("w---m-", kLines);
+
+  /* A frame of 796: a sprite at 520 has the nine-bit X of one at 8, and the
+   * full X says which. It is not in the 4:3 picture. */
+  s_ppu->oam[2] = 0x0c08;
+  s_ppu->oam[3] = 0x3007;
+  Begin(); PpuSetExtraSpace(s_ppu, kFar);
+  PpuWsSetOamFullX(s_ppu, 1, 520); PpuWsEnableOamFullX(s_ppu, true);
+  Expect("------", 0);
+  /* Without a full X one that leaves on the left (-5) lands at 507. */
+  s_ppu->oam[2] = 0x0cfb;
+  s_ppu->highOam[0] |= 4;
+  Begin(); PpuSetExtraSpace(s_ppu, kFar); Expect("----w-", 8);
+  /* A wrong full X in a frame nine bits are enough for. */
+  Begin(); PpuWsSetOamFullX(s_ppu, 1, 507); PpuWsEnableOamFullX(s_ppu, true);
+  Expect("----w-", 8);
+  PpuWsEnableOamFullX(s_ppu, false);
+  s_ppu->oam[2] = 0xf000;
+  s_ppu->highOam[0] &= (uint8_t)~4;
 
   /* No side margins: nothing to check. */
   Begin(); PpuSetExtraSideSpace(s_ppu, 0, 0, 0);
