@@ -84,6 +84,7 @@ doing anything. **Opt-in** means the port or the player turns it on.
 | "Report a problem": the player gets one zip that opens on your computer at the same moment | Opt-in per game | [Problem reports](docs/PROBLEM_REPORTS.md) |
 | RetroAchievements (casual mode) | Opt-in | [`snes_ra.h`](runner/src/achievements/snes_ra.h) |
 | Mouse in the game's menus, title panels, HUD layer and fonts | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
+| The save-state panel asks before it loads a state or saves over one | Opt-in per game | [`snes_savestate_menu.h`](runner/src/snes_savestate_menu.h) (`snes_savestate_menu_set_confirm`) |
 | Loading a save state keeps the saves made in the game | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md#keeping-in-game-saves-when-a-state-is-loaded) |
 | A sound output that cannot be opened is tried again (on Android in other ways too), and the reason is on screen | On | [Audio output](docs/AUDIO_OUTPUT.md) |
 | A sound device that plays too slowly no longer slows the game | On | [Audio backpressure](docs/audio-producer-backpressure.md#a-device-that-plays-too-slowly) |

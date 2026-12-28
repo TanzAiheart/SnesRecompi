@@ -3201,7 +3201,7 @@ The self-test's proof that the presenter came back: a capture of the real frameb
 - Also read as: `<env_prefix>_INGAME_LAUNCHER_SELFTEST`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("INGAME_LAUNCHER_SELFTEST")) RequestScreenshot();`
-- Read at: [runner/src/desktop/host_main.c:8263](../runner/src/desktop/host_main.c#L8263), [runner/src/desktop/host_main.c:10145](../runner/src/desktop/host_main.c#L10145)
+- Read at: [runner/src/desktop/host_main.c:8263](../runner/src/desktop/host_main.c#L8263), [runner/src/desktop/host_main.c:10147](../runner/src/desktop/host_main.c#L10147)
 - Mentioned in: [docs/LAUNCHER_DESIGN.md](../docs/LAUNCHER_DESIGN.md)
 
 ### `SNESRECOMP_INGAME_LAUNCHER_SELFTEST_RESTART`
@@ -3365,11 +3365,11 @@ SNESRECOMP_OVERLAY_DUMP=\<path> (browser) / SNESRECOMP_REWIND_DUMP=\<path> (film
 
 Overlay self-test (SNESRECOMP_OVERLAY_SELFTEST=\<frame>, off by default). The overlays can only be driven by a human, so nothing automated ever exercised the modal path -- and what shipped there froze the game. This opens the browser at a chosen frame, pumps the present path the modal loop uses, closes it, and lets the run continue.
 
-- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:10083](../runner/src/desktop/host_main.c#L10083)
+- Description from: comment elsewhere in the file, [runner/src/desktop/host_main.c:10084](../runner/src/desktop/host_main.c#L10084)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `const char *v = HostGetenv("OVERLAY_SELFTEST");`
-- Read at: [runner/src/desktop/host_main.c:10093](../runner/src/desktop/host_main.c#L10093)
+- Read at: [runner/src/desktop/host_main.c:10094](../runner/src/desktop/host_main.c#L10094)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_LOADAT`
 
@@ -3395,21 +3395,21 @@ Pad self-test (SNESRECOMP_OVERLAY_SELFTEST_PAD=\<frame>, off by default). Attach
 
 SNESRECOMP_OVERLAY_SELFTEST_SAVELOAD (any value): in the overlay self-test, press X (save) then A (load) while the browser is open.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:10113](../runner/src/desktop/host_main.c#L10113)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:10115](../runner/src/desktop/host_main.c#L10115)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_SAVELOAD`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("OVERLAY_SELFTEST_SAVELOAD")) {`
-- Read at: [runner/src/desktop/host_main.c:10115](../runner/src/desktop/host_main.c#L10115)
+- Read at: [runner/src/desktop/host_main.c:10117](../runner/src/desktop/host_main.c#L10117)
 
 ### `SNESRECOMP_OVERLAY_SELFTEST_SAVEONLY`
 
 Save/load are pad-only (X saves, A loads), so this synthesizes those edges.
 
-- Description from: comment above the read, [runner/src/desktop/host_main.c:10105](../runner/src/desktop/host_main.c#L10105)
+- Description from: comment above the read, [runner/src/desktop/host_main.c:10107](../runner/src/desktop/host_main.c#L10107)
 - Also read as: `<env_prefix>_OVERLAY_SELFTEST_SAVEONLY`
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("OVERLAY_SELFTEST_SAVEONLY")) {`
-- Read at: [runner/src/desktop/host_main.c:10107](../runner/src/desktop/host_main.c#L10107)
+- Read at: [runner/src/desktop/host_main.c:10109](../runner/src/desktop/host_main.c#L10109)
 
 ### `SNESRECOMP_PANEL_DUMP`
 
@@ -4071,7 +4071,7 @@ SNESREF_HEADLESS: non-0 runs without SDL video or live input, unpaced; scripted 
 
 For reproducible gameplay, set `SNESREF_INPUT_FILE` to a text file containing `start-frame:duration:hex-mask`, one event per line. The mask layout is `B,Y,Select,Start,Up,Down,Left,Right,A,X,L,R` from bit 0 through bit 11. Frame dumps are controlled by `SNESREF_FRAME_DUMP_DIR` and the optional `SNESREF_FRAME_DUMP_FROM`, `_TO`, and `_STEP` variables.
 
-- Description from: first doc mention, [README.md:478](../README.md#L478)
+- Description from: first doc mention, [README.md:479](../README.md#L479)
 - Read as: `{ const char* input = getenv("SNESREF_INPUT_FILE");`
 - Read at: [tools/snesref/frontend.cpp:1243](../tools/snesref/frontend.cpp#L1243)
 - Mentioned in: [README.md](../README.md)
