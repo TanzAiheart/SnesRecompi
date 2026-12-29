@@ -80,7 +80,8 @@ true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)** as an as
 `widescreen_off_by_default` too, or a new `config.ini` starts wide. If it also returns true
 from `hasFullScreen()`, there is **Full screen** as well, which sets
 `g_config.widescreen_fill` too: `prepare_frame` then picks a width that fits the
-drawable size it is given, and `compute_viewport` places it.
+drawable size it is given, and `compute_viewport` places it. A title that has no use for
+**Stretched** then returns false from `hasStretched()`.
 
 A port can let the player add a pack with looks for its Mode 7 scenes, and returns that file
 from `pack()`. The menu then has an **Enhancements** tab with the settings that are in the pack, and explains the
@@ -95,6 +96,18 @@ before them skip the choices, and last in the menu.
 A port that plays an MSU-1 music pack returns true from `hasMusicPack()` once one is
 installed. The Audio tab then offers **Music: MSU-1 / Original**, which calls
 `SnesDesktopHostGame.choose_music`.
+
+A title whose cartridge has a clock returns true from `hasClock()` and gets a Time
+tab: the game's date, a skip by an amount, a jump to an hour, Sunday or one of the
+title's own `clockDays()`, and back to real time. A skip moves the cartridge clock
+(`RtlCartClockSkip`), as if the console had been off that long. On a PC
+`cart_clock_skip` in the host descriptor binds Ctrl+T (an hour) and Alt+T (a day), and
+an input script has `clock <seconds>`.
+
+The host keeps such a clock at real time (`RtlCartClockUpdate`): time spent paused, in
+slow frames or lost to a save state is added, and a loaded state never puts it back.
+Scripts, captures, replays, netplay and `SNESRECOMP_RTC_EPOCH` leave it on emulated
+time, so those runs repeat; `SNESRECOMP_RTC_FOLLOW=0` or `1` overrides that.
 
 Set `RtlGameInfo.battery_has_save` if loading a save state must not replace the
 in-game saves.

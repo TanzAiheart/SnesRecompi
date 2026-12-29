@@ -77,6 +77,8 @@ enum {
   kKeys_SettingsMenu,
   /* "Report a problem" (SnesDesktopHostGame.problem_report). */
   kKeys_ReportProblem,
+  kKeys_ClockSkipHour,
+  kKeys_ClockSkipDay,
   kKeys_Total,
 };
 
@@ -315,6 +317,7 @@ extern bool g_config_dirty;
 
 void ConfigUsePresentationDebugDefaults(void);
 /* Opt in before parsing: binds [KeyMap] OpenLauncher to Ctrl+L by default. */
+void ConfigUseClockSkipDefaults(void);
 void ConfigUseInGameLauncherDefaults(void);
 /* Escape opens the in-game settings (SnesDesktopHostGame.settings_menu). */
 void ConfigUseSettingsMenuDefaults(void);

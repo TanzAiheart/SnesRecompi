@@ -19,9 +19,15 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.text.DateFormat;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Date;
+import java.util.GregorianCalendar;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 
 /**
  * The in-game menu shared by our ports (snesrecomp docs/APP_MENU.md): a drawer with tabs on the left and rows on the right,
@@ -68,6 +74,21 @@ public class GameMenu extends View {
         default File[] titlePacks() { return new File[0]; }
         /** The choice of a setting the pack has for the title itself ("own"). */
         default void packSetting(String key, int value) { }
+        /** The cartridge has a clock the game waits on: offer to move it forward. */
+        default boolean hasClock() { return false; }
+        /** Days worth going to, by the calendar of the game. */
+        default List<Day> clockDays() { return new ArrayList<>(); }
+        /** Shown before a skip of an hour or more; null = nothing to say. */
+        default String clockWarning() { return null; }
+    }
+
+    /** A yearly date, and how many days it lasts. */
+    public static final class Day {
+        final String name;
+        final int month, day, length;
+        public Day(String name, int month, int day, int length) {
+            this.name = name; this.month = month; this.day = day; this.length = length;
+        }
     }
 
     /** The menu's way to the engine and the player; tests replace it. */
@@ -75,6 +96,9 @@ public class GameMenu extends View {
         private final Context context;
         private final Handler ui = new Handler(Looper.getMainLooper());
         Engine(Context c) { context = c; }
+
+        /** The cartridge clock, in seconds since 1970 of its own time; -1 = none. */
+        long clock() { return nativeClock(); }
 
         int post(int command, int value, String text) { return nativePost(command, value, text); }
 
@@ -118,18 +142,23 @@ public class GameMenu extends View {
     // runner/src/desktop/android_menu.c
     private static native int nativePost(int command, int value, String text);
     private static native int nativeResult(int sequence);
+    private static native long nativeClock();
     private static native String nativeStatePath(int slot);
 
     // SnesAndroidCommand (runner/src/desktop/android_host.h)
     static final int SAVE_STATE = 0, LOAD_STATE = 1, RESET = 2, SPEED = 3, VOLUME = 4, SHOW_FPS = 5,
-            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9, MUSIC = 10, MODE7 = 11;
+            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9, MUSIC = 10, MODE7 = 11, CLOCK_SKIP = 40;
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
-    private static final String[] TABS = { "Display", "Enhancements", "Controls", "Audio", "Saves", "System" };
-    private static final int DISPLAY = 0, ENHANCEMENTS = 1, CONTROLS = 2, AUDIO = 3, SAVES = 4, SYSTEM = 5;
+    private static final String[] TABS = { "Display", "Enhancements", "Controls", "Audio", "Saves", "System", "Time" };
+    private static final int DISPLAY = 0, ENHANCEMENTS = 1, CONTROLS = 2, AUDIO = 3, SAVES = 4, SYSTEM = 5, TIME = 6;
     /** The most any tab has without a pack; the rows are as high as these need. */
     private static final int ROWS = 6;
+    private static final String[] SKIP_NAMES = { "10 minutes", "50 minutes", "1 hour", "6 hours", "1 day", "1 week", "30 days" };
+    private static final int[] SKIPS = { 600, 3000, 3600, 21600, 86400, 604800, 2592000 };
+    private static final String[] HOUR_NAMES = { "Morning (9 AM)", "Noon", "Evening (6 PM)", "Night (9 PM)" };
+    private static final int[] HOURS = { 9, 12, 18, 21 };
     private static final String[] SHADERS = { "Off", "Sharp Shimmerless", "CRT Easymode", "CRT GDV Trinitron" };
     /** runner/assets/shaders; stored by name, so the list can change. */
     private static final String[] SHADER_FILES = { "", "sharp-shimmerless", "crt-easymode", "crt-gdv-mini-ultra-trinitron" };
@@ -261,6 +290,59 @@ public class GameMenu extends View {
         return s >= 0 && s < SHAPES.length && offers(s) ? s : 0;
     }
 
+    // The game's clock: seconds of its own calendar, so all of this is in UTC.
+    private static final int DAY = 86400;
+    private int skipBy() { return Math.max(0, Math.min(prefs.getInt("skip", 2), SKIPS.length - 1)); }
+    private int places() { return HOURS.length + 1 + host.clockDays().size(); }
+    private int place() { return Math.max(0, Math.min(prefs.getInt("goto", 2), places() - 1)); }
+
+    private String placeName(int at) {
+        if (at < HOURS.length) return HOUR_NAMES[at];
+        return at == HOURS.length ? "Next Sunday" : host.clockDays().get(at - HOURS.length - 1).name;
+    }
+
+    /** When that comes next, or now itself while the days are on. */
+    private long placeTime(int at, long now) {
+        long today = Math.floorDiv(now, (long) DAY) * DAY;
+        if (at < HOURS.length) {
+            long then = today + HOURS[at] * 3600L;
+            return then > now ? then : then + DAY;
+        }
+        if (at == HOURS.length) {
+            int weekday = (int) Math.floorMod(today / DAY + 4, 7L);   // 1970-01-01 was a Thursday
+            return weekday == 0 ? now : today + (7 - weekday) * (long) DAY + 9 * 3600;
+        }
+        Day day = host.clockDays().get(at - HOURS.length - 1);
+        GregorianCalendar c = new GregorianCalendar(TimeZone.getTimeZone("UTC"), Locale.US);
+        c.setTimeInMillis(today * 1000);
+        int year = c.get(Calendar.YEAR);
+        for (int y = year - 1; ; y++) {
+            c.clear();
+            c.set(y, day.month - 1, day.day);
+            if (c.get(Calendar.DAY_OF_MONTH) != day.day) continue;     // February 29
+            long first = c.getTimeInMillis() / 1000;
+            if (now < first) return first + 9 * 3600;
+            if (now < first + day.length * (long) DAY) return now;
+        }
+    }
+
+    private static String date(long seconds) {
+        SimpleDateFormat f = new SimpleDateFormat("EEE MMM d yyyy, h:mm a", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return f.format(new Date(seconds * 1000));
+    }
+
+    private void moveClock(int seconds) {
+        if (busy) return;
+        busy = true;
+        engine.await(engine.post(CLOCK_SKIP, seconds, null), ok -> {
+            busy = false;
+            engine.say(ok ? "The game's clock has changed" : "The game is using its clock, try again");
+            // The next frame of the paused loop publishes the new time.
+            postInvalidateDelayed(120);
+        });
+    }
+
     private int shader() {
         String name = prefs.getString("shader", "");
         for (int i = 0; i < SHADER_FILES.length; i++) if (SHADER_FILES[i].equals(name)) return i;
@@ -344,10 +426,13 @@ public class GameMenu extends View {
     private static Row pick(String id, String label, String value) { return new Row(id, label, value, true, false); }
     private static Row act(String id, String label, String value, boolean confirm) { return new Row(id, label, value, false, confirm); }
 
-    /** Enhancements is only there with a pack. */
+    /** Enhancements is only there with a pack, Time with a clock in the cartridge. */
     private int[] tabs() {
-        return pack == null ? new int[] { DISPLAY, CONTROLS, AUDIO, SAVES, SYSTEM }
-                : new int[] { DISPLAY, ENHANCEMENTS, CONTROLS, AUDIO, SAVES, SYSTEM };
+        boolean[] there = { true, pack != null, true, true, true, true, host.hasClock() };
+        int[] order = { DISPLAY, ENHANCEMENTS, CONTROLS, AUDIO, SAVES, TIME, SYSTEM }, tabs = new int[order.length];
+        int n = 0;
+        for (int t : order) if (there[t]) tabs[n++] = t;
+        return Arrays.copyOf(tabs, n);
     }
 
     private List<Row> rows() {
@@ -383,6 +468,18 @@ public class GameMenu extends View {
                 r.add(act("load", "Load slot " + (slot() + 1), "", true));
                 break;
             }
+            case TIME: {
+                long now = engine.clock();
+                if (now < 0) { r.add(act("clock", "The game has not started", "", false)); break; }
+                r.add(act("clock", "Game time", date(now), false));
+                r.add(pick("skip", "Skip by", SKIP_NAMES[skipBy()]));
+                r.add(act("skipnow", "Skip", "to " + date(now + SKIPS[skipBy()]), true));
+                r.add(pick("goto", "Go to", placeName(place())));
+                long then = placeTime(place(), now);
+                r.add(act("gotonow", "Go", then == now ? "It is now" : "to " + date(then), then != now));
+                r.add(act("realtime", "Back to real time", "", true));
+                break;
+            }
             default:
                 r.add(pick("speed", "Game speed", speed == 1 ? "Normal" : speed + "x"));
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
@@ -407,6 +504,8 @@ public class GameMenu extends View {
     private void activate(Row row, int dir) {
         if (row.confirm && !(row.id.equals(armed) && SystemClock.uptimeMillis() < armedUntil)) {
             armed = row.id;
+            boolean skips = row.id.equals("skipnow") && SKIPS[skipBy()] > 3600;
+            if ((skips || row.id.equals("gotonow")) && host.clockWarning() != null) engine.say(host.clockWarning());
             armedUntil = SystemClock.uptimeMillis() + 3000;
             postInvalidateDelayed(3050);
             invalidate();
@@ -495,6 +594,15 @@ public class GameMenu extends View {
             case "slot":
                 e.putInt("slot", (slot() + dir + SLOTS) % SLOTS).apply();
                 break;
+            case "skip": e.putInt("skip", (skipBy() + dir + SKIPS.length) % SKIPS.length).apply(); break;
+            case "goto": e.putInt("goto", (place() + dir + places()) % places()).apply(); break;
+            case "skipnow": moveClock(SKIPS[skipBy()]); break;
+            case "gotonow": {
+                long now = engine.clock(), then = placeTime(place(), now);
+                if (then > now) moveClock((int) (then - now));
+                break;
+            }
+            case "realtime": moveClock(0); break;
             case "quicksave": state(true, QUICK_SLOT, "Quick save"); break;
             case "quickload": state(false, QUICK_SLOT, "Quick save"); break;
             case "save": state(true, slot(), "Slot " + (slot() + 1)); break;
@@ -756,6 +864,11 @@ public class GameMenu extends View {
                 c.drawRect(x - u, y - u, x + u, y + u, stroke);
                 c.drawRect(x - u * 0.45f, y - u, x + u * 0.45f, y - u * 0.25f, stroke);
                 c.drawRect(x - u * 0.55f, y + u * 0.15f, x + u * 0.55f, y + u, stroke);
+                break;
+            case TIME: // clock
+                c.drawCircle(x, y, u * 0.95f, stroke);
+                c.drawLine(x, y, x, y - u * 0.6f, stroke);
+                c.drawLine(x, y, x + u * 0.45f, y + u * 0.2f, stroke);
                 break;
             default: // gear
                 c.drawCircle(x, y, u * 0.42f, stroke);
