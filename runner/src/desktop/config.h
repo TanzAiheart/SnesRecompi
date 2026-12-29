@@ -79,6 +79,7 @@ enum {
   kKeys_ReportProblem,
   kKeys_ClockSkipHour,
   kKeys_ClockSkipDay,
+  kKeys_ClockRealTime,
   kKeys_Total,
 };
 
