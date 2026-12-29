@@ -34,12 +34,14 @@ back with the menu open.
 
 The Controls tab writes the `overlay` preferences: `visible` (absent = automatic),
 `size` and `opacity` in percent, `haptics`. The title applies them in
-`controlsChanged()`. Everything else is in the `menu` preferences.
+`controlsChanged()`. **Reset touch controls** removes these four and calls `resetPlaces()`, where
+the title forgets buttons the player has moved. Everything else is in the `menu` preferences.
 
 A port with a map of its own returns true from `hasAreaMap()`. The tab then has **Map
 button** (`overlay` preference `map`), off until the player turns it on. The title draws the
 button and decides what it does. **Report button** (`report`, on) works the same way for a
-port that returns true from `hasReports()`.
+port that returns true from `hasReports()`; it is in the System tab, with the game speed, the FPS
+counter and the sound timing test. There is no Mute: a stored one becomes volume 0.
 
 A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
 true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
@@ -50,7 +52,7 @@ from `hasFullScreen()`, there is **Full screen** as well, which sets
 drawable size it is given, and `compute_viewport` places it.
 
 A port can let the player add a pack with looks for its Mode 7 scenes, and returns that file
-from `pack()`. The Display tab then has the settings that are in the pack, and explains the
+from `pack()`. The menu then has an **Enhancements** tab with the settings that are in the pack, and explains the
 one changed last at the bottom. The app itself has none of their names or choices
 (`docs/GPU_HD_MODE7.md`).
 

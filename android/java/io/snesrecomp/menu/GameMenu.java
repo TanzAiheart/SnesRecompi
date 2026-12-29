@@ -31,8 +31,7 @@ import java.util.List;
  * A row with "&lt; value &gt;" steps forward when tapped, and back when the left
  * half of the value is tapped. Rows that lose something ask for a second tap.
  *
- * Choices live in the "menu" preferences (touch controls in "overlay", which
- * the launcher also edits) and are sent to the engine when the game starts.
+ * Choices live in the "menu" preferences (touch controls in "overlay") and are sent to the engine when the game starts.
  */
 public class GameMenu extends View {
     interface Done { void done(boolean ok); }
@@ -43,6 +42,8 @@ public class GameMenu extends View {
         String version();
         /** The menu changed the "overlay" preferences: apply them to the pad. */
         void controlsChanged();
+        /** Forget where the player moved touch buttons; controlsChanged() follows. */
+        default void resetPlaces() { }
         /** Hide the menu and unpause. */
         void resumeGame();
         void quitGame();
@@ -58,7 +59,7 @@ public class GameMenu extends View {
         default boolean hasReports() { return false; }
         /** A music pack is installed: offer the recordings or the game's own music. */
         default boolean hasMusicPack() { return false; }
-        /** The player's pack, whose settings join the Display tab (MenuPack), or
+        /** The player's pack, whose settings are the Enhancements tab (MenuPack), or
          *  null. Without it there is no trace of them here. */
         default File pack() { return null; }
         /** More packs, whose settings are all for the title itself. */
@@ -120,7 +121,10 @@ public class GameMenu extends View {
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
-    private static final String[] TABS = { "Display", "Controls", "Audio", "Gameplay", "Saves", "System" };
+    private static final String[] TABS = { "Display", "Enhancements", "Controls", "Audio", "Saves", "System" };
+    private static final int DISPLAY = 0, ENHANCEMENTS = 1, CONTROLS = 2, AUDIO = 3, SAVES = 4, SYSTEM = 5;
+    /** The most any tab has without a pack; the rows are as high as these need. */
+    private static final int ROWS = 6;
     private static final String[] SHADERS = { "Off", "Sharp Shimmerless", "CRT Easymode", "CRT GDV Trinitron" };
     /** runner/assets/shaders; stored by name, so the list can change. */
     private static final String[] SHADER_FILES = { "", "sharp-shimmerless", "crt-easymode", "crt-gdv-mini-ultra-trinitron" };
@@ -178,12 +182,15 @@ public class GameMenu extends View {
 
     /** Sends every stored choice; speed always starts at normal. */
     public void applyAll() {
+        if (prefs.getBoolean("mute", false)) prefs.edit().putInt("volume", 0).apply(); // the old Mute row
+        prefs.edit().remove("mute").apply();
         applyVolume();
         engine.post(SHOW_FPS, prefs.getBoolean("fps", false) ? 1 : 0, null);
         engine.post(SCREEN, SHAPE_VALUES[shape()], null);
         if (shader() != 0) applyShader(shader());
         pack = MenuPack.read(host.pack(), host.titlePacks());
         changed = pack == null ? null : pack.settings.get(0);
+        if (pack == null && tab == ENHANCEMENTS) tab = DISPLAY;
         applyPack();
         applyTiming();
         applyMusic();
@@ -285,13 +292,13 @@ public class GameMenu extends View {
 
     /** The line at the bottom: what the choice last changed does. */
     private String help() {
-        if (tab != 0 || pack == null) return null;
+        if (tab != ENHANCEMENTS || pack == null) return null;
         MenuPack.Choice c = chosen(changed);
         return changed.name + " \u2013 " + c.name + ": " + c.help;
     }
 
     private void applyVolume() {
-        engine.post(VOLUME, prefs.getBoolean("mute", false) ? 0 : prefs.getInt("volume", 100), null);
+        engine.post(VOLUME, prefs.getInt("volume", 100), null);
     }
 
     private boolean timing() { return host.hasSoundTiming() && prefs.getBoolean("timing", false); }
@@ -320,35 +327,37 @@ public class GameMenu extends View {
     private static Row pick(String id, String label, String value) { return new Row(id, label, value, true, false); }
     private static Row act(String id, String label, String value, boolean confirm) { return new Row(id, label, value, false, confirm); }
 
+    /** Enhancements is only there with a pack. */
+    private int[] tabs() {
+        return pack == null ? new int[] { DISPLAY, CONTROLS, AUDIO, SAVES, SYSTEM }
+                : new int[] { DISPLAY, ENHANCEMENTS, CONTROLS, AUDIO, SAVES, SYSTEM };
+    }
+
     private List<Row> rows() {
         List<Row> r = new ArrayList<>();
         switch (tab) {
-            case 0:
+            case DISPLAY:
                 r.add(pick("shape", "Screen shape", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
+                break;
+            case ENHANCEMENTS:
                 if (pack != null)
                     for (MenuPack.Setting s : pack.settings) r.add(pick(PACK + s.key, s.name, chosen(s).name));
-                r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
                 break;
-            case 1:
+            case CONTROLS:
                 r.add(pick("visible", "Touch controls", !controls.contains("visible") ? "Auto"
                         : onOff(controls.getBoolean("visible", true))));
                 r.add(pick("size", "Button size", controls.getInt("size", 100) + "%"));
                 r.add(pick("opacity", "Button opacity", controls.getInt("opacity", 60) + "%"));
                 if (host.hasAreaMap()) r.add(pick("map", "Map button", onOff(controls.getBoolean("map", false))));
-                if (host.hasReports()) r.add(pick("report", "Report button", onOff(controls.getBoolean("report", true))));
                 r.add(pick("haptics", "Vibrate on press", onOff(controls.getBoolean("haptics", true))));
+                r.add(act("resetpad", "Reset touch controls", "", true));
                 break;
-            case 2:
+            case AUDIO:
                 r.add(pick("volume", "Volume", prefs.getInt("volume", 100) + "%"));
-                r.add(pick("mute", "Mute", onOff(prefs.getBoolean("mute", false))));
                 if (host.hasMusicPack()) r.add(pick("music", "Music", recordings() ? "MSU-1" : "Original"));
-                if (host.hasSoundTiming()) r.add(pick("timing", "Sound timing test", onOff(timing())));
                 break;
-            case 3:
-                r.add(pick("speed", "Game speed", speed == 1 ? "Normal" : speed + "x"));
-                break;
-            case 4: {
+            case SAVES: {
                 String quick = saved(QUICK_SLOT), at = saved(slot());
                 r.add(act("quicksave", "Quick save", quick == null ? "Empty" : quick, quick != null));
                 r.add(act("quickload", "Quick load", "", true));
@@ -358,6 +367,10 @@ public class GameMenu extends View {
                 break;
             }
             default:
+                r.add(pick("speed", "Game speed", speed == 1 ? "Normal" : speed + "x"));
+                r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
+                if (host.hasSoundTiming()) r.add(pick("timing", "Sound timing test", onOff(timing())));
+                if (host.hasReports()) r.add(pick("report", "Report button", onOff(controls.getBoolean("report", true))));
                 r.add(act("reset", "Reset game", "Unsaved progress is lost", true));
                 r.add(act("exit", "Return to launcher", "Unsaved progress is lost", true));
         }
@@ -440,12 +453,14 @@ public class GameMenu extends View {
                 c.putBoolean("haptics", !controls.getBoolean("haptics", true)).apply();
                 host.controlsChanged();
                 break;
+            case "resetpad":
+                c.remove("visible").remove("size").remove("opacity").remove("haptics").apply();
+                host.resetPlaces();
+                host.controlsChanged();
+                engine.say("Touch controls reset");
+                break;
             case "volume":
                 e.putInt("volume", step(VOLUMES, prefs.getInt("volume", 100), dir, true)).apply();
-                applyVolume();
-                break;
-            case "mute":
-                e.putBoolean("mute", !prefs.getBoolean("mute", false)).apply();
                 applyVolume();
                 break;
             case "music":
@@ -500,8 +515,8 @@ public class GameMenu extends View {
     private float divider() { return panel.left + panel.width() * 0.24f; }
     private float bodyTop() { return panel.top + panel.height() * 0.13f; }
     private float bodyBottom() { return panel.bottom - panel.height() * 0.075f; }
-    private float tabHeight() { return (bodyBottom() - bodyTop()) / TABS.length; }
-    private float rowHeight() { return (bodyBottom() - bodyTop()) / 5f; }
+    private float tabHeight() { return (bodyBottom() - bodyTop()) / tabs().length; }
+    private float rowHeight() { return (bodyBottom() - bodyTop()) / ROWS; }
     private float maxScroll(int count) { return Math.max(0, count * rowHeight() - (bodyBottom() - bodyTop())); }
 
     /** The value's box, from the row's own card. */
@@ -513,7 +528,7 @@ public class GameMenu extends View {
         float h = rowHeight(), top = bodyTop() + h * i - scroll;
         return new RectF(divider() + pad() * 0.8f, top + h * 0.06f, panel.right - pad(), top + h * 0.94f);
     }
-    private float rowText() { return Math.min(rowHeight() * 0.33f, panel.width() * 0.034f); }
+    private float rowText() { return Math.min(rowHeight() * 0.38f, panel.width() * 0.034f); }
     private String shown(Row r) { return r.selector ? "<  " + r.value + "  >" : r.value; }
     private float valueSize(RectF card, String value) { return fit(value, rowText() * 0.88f, card.width() * 0.52f); }
 
@@ -550,7 +565,8 @@ public class GameMenu extends View {
         if (!panel.contains(x, y)) { host.resumeGame(); return; }
         if (y < bodyTop() || y >= bodyBottom()) return;
         if (x < divider()) {
-            tab = Math.min(TABS.length - 1, (int) ((y - bodyTop()) / tabHeight()));
+            int[] tabs = tabs();
+            tab = tabs[Math.min(tabs.length - 1, (int) ((y - bodyTop()) / tabHeight()))];
             scroll = 0;
             armed = null;
             invalidate();
@@ -620,14 +636,16 @@ public class GameMenu extends View {
         float railR = divider() - pad * 0.15f;
         box(c, new RectF(panel.left + pad * 0.5f, top, railR, bottom), rad * 0.5f, RAIL, 0, 0);
         float th = tabHeight();
-        for (int i = 0; i < TABS.length; i++) {
+        int[] tabs = tabs();
+        String longest = pack == null ? "Controls" : "Enhancements";
+        for (int i = 0; i < tabs.length; i++) {
             RectF t = new RectF(panel.left + pad * 0.8f, top + i * th + th * 0.05f, railR - pad * 0.3f, top + (i + 1) * th - th * 0.05f);
-            boolean on = i == tab;
+            boolean on = tabs[i] == tab;
             if (on) box(c, t, rad * 0.5f, CARD_SEL, AMBER, 1.5f * d);
             float icon = Math.min(th * 0.42f, t.width() * 0.2f), ix = t.left + pad * 0.6f + icon / 2;
-            drawIcon(c, i, ix, t.centerY(), icon, on ? AMBER_TXT : SUB);
+            drawIcon(c, tabs[i], ix, t.centerY(), icon, on ? AMBER_TXT : SUB);
             float lx = ix + icon / 2 + pad * 0.5f;
-            write(c, TABS[i], lx, t.centerY(), fit("Gameplay", th * 0.36f, t.right - lx - pad * 0.3f), 0, on ? TEXT : SUB);
+            write(c, TABS[tabs[i]], lx, t.centerY(), fit(longest, th * 0.36f, t.right - lx - pad * 0.3f), 0, on ? TEXT : SUB);
         }
 
         // Rows.
@@ -683,19 +701,30 @@ public class GameMenu extends View {
         float u = s / 2;
         Path p = new Path();
         switch (which) {
-            case 0: // monitor
+            case DISPLAY: // monitor
                 c.drawRect(x - u, y - u * 0.8f, x + u, y + u * 0.55f, stroke);
                 c.drawLine(x, y + u * 0.55f, x, y + u, stroke);
                 c.drawLine(x - u * 0.55f, y + u, x + u * 0.55f, y + u, stroke);
                 break;
-            case 1: // gamepad
+            case ENHANCEMENTS: // two sparkles
+                for (int i = 0; i < 2; i++) {
+                    float r = i == 0 ? u * 0.85f : u * 0.38f, w = r * 0.24f, sx = i == 0 ? x - u * 0.15f : x + u * 0.68f, sy = i == 0 ? y + u * 0.12f : y - u * 0.62f;
+                    p.moveTo(sx, sy - r); p.lineTo(sx + w, sy - w);
+                    p.lineTo(sx + r, sy); p.lineTo(sx + w, sy + w);
+                    p.lineTo(sx, sy + r); p.lineTo(sx - w, sy + w);
+                    p.lineTo(sx - r, sy); p.lineTo(sx - w, sy - w);
+                    p.close();
+                }
+                c.drawPath(p, fill);
+                break;
+            case CONTROLS: // gamepad
                 c.drawRoundRect(new RectF(x - u, y - u * 0.62f, x + u, y + u * 0.62f), u * 0.6f, u * 0.6f, stroke);
                 c.drawLine(x - u * 0.7f, y, x - u * 0.26f, y, stroke);
                 c.drawLine(x - u * 0.48f, y - u * 0.22f, x - u * 0.48f, y + u * 0.22f, stroke);
                 c.drawCircle(x + u * 0.38f, y + u * 0.14f, u * 0.12f, fill);
                 c.drawCircle(x + u * 0.64f, y - u * 0.16f, u * 0.12f, fill);
                 break;
-            case 2: // speaker
+            case AUDIO: // speaker
                 p.moveTo(x - u, y - u * 0.35f);
                 p.lineTo(x - u * 0.35f, y - u * 0.35f);
                 p.lineTo(x + u * 0.2f, y - u * 0.85f);
@@ -706,14 +735,7 @@ public class GameMenu extends View {
                 c.drawPath(p, stroke);
                 c.drawArc(new RectF(x + u * 0.1f, y - u * 0.5f, x + u * 0.9f, y + u * 0.5f), -50, 100, false, stroke);
                 break;
-            case 3: // play
-                p.moveTo(x - u * 0.55f, y - u);
-                p.lineTo(x + u * 0.85f, y);
-                p.lineTo(x - u * 0.55f, y + u);
-                p.close();
-                c.drawPath(p, stroke);
-                break;
-            case 4: // floppy
+            case SAVES: // floppy
                 c.drawRect(x - u, y - u, x + u, y + u, stroke);
                 c.drawRect(x - u * 0.45f, y - u, x + u * 0.45f, y - u * 0.25f, stroke);
                 c.drawRect(x - u * 0.55f, y + u * 0.15f, x + u * 0.55f, y + u, stroke);
