@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "art_color.h"
 #include "ppu.h"
 
 enum { kSlots = 128, kMaxSize = 64, kTable = 512, kMaxPieces = 128, kTiles = 2048, kPictures = 512 };
@@ -259,50 +260,21 @@ static unsigned Fits(const SnesSpriteArt *art, const Drawing *d, int x, int y, u
   return there >= 2 && there > missing ? 1 + 254 * there / (there + missing) : 0;
 }
 
-static int Channel(unsigned c, int i) { return (int)(c >> (5 * i) & 31); }
-
 static const int *Gain(SnesSpriteArt *art, const Ppu *ppu, uint32_t palette, unsigned slot,
                        unsigned live) {
   const uint32_t key = (palette << 7 | slot << 4 | live) + 1;
   unsigned at = key * 2654435761u >> 26;
   if (art->gains[at].key == key) return art->gains[at].gain;
   art->gains[at].key = key;
-  const uint16_t *a = art->palettes[palette][slot], *b = &ppu->cgram[live * 16];
-  for (int i = 0; i < 3; i++) {
-    int sa = 0, sb = 0, aa = 0, ab = 0;
-    bool same = true;
-    for (int c = 1; c < 16; c++) {
-      const int x = Channel(a[c], i), y = Channel(b[c], i);
-      sa += x; sb += y; aa += x * x; ab += x * y;
-      same &= x == y;
-    }
-    const int var = 15 * aa - sa * sa, cov = 15 * ab - sa * sb;
-    int gain = same ? 256 : var > 0 && cov > 0 ? (int)((int64_t)cov * 256 / var) : 0;
-    art->gains[at].gain[i] = (gain > 288 ? 288 : gain) * art->strength / 256;
-  }
+  ArtGain(art->palettes[palette][slot], &ppu->cgram[live * 16], 0xfffe, art->strength, art->gains[at].gain);
   return art->gains[at].gain;
-}
-
-static int Moved(unsigned color, unsigned change, const int *gain, int i) {
-  const int step = (int)(change >> (5 * i) & 31), by = (step ^ 16) - 16;
-  return Channel(color, i) + (by * gain[i] + (by < 0 ? -128 : 128)) / 256;
-}
-
-/* `color` with the art's change; `live` palettes count from the backgrounds'. */
-static uint16_t Changed(unsigned color, unsigned change, const int *gain) {
-  unsigned out = 0x8000;
-  for (int i = 0; i < 3; i++) {
-    const int n = Moved(color, change, gain, i);
-    out |= (unsigned)(n < 0 ? 0 : n > 31 ? 31 : n) << (5 * i);
-  }
-  return (uint16_t)out;
 }
 
 /* How far below black that is, per channel. */
 static uint16_t Below(unsigned color, unsigned change, const int *gain) {
   unsigned out = 0;
   for (int i = 0; i < 3; i++) {
-    const int n = Moved(color, change, gain, i);
+    const int n = ArtMoved(color, change, gain, i);
     out |= (unsigned)(n >= 0 ? 0 : n < -31 ? 31 : -n) << (5 * i);
   }
   return (uint16_t)out;
@@ -322,7 +294,7 @@ static int Distance(const SnesSpriteArt *art, const Ppu *ppu, const Drawing *d, 
     done |= 1u << q->slot;
     const uint16_t *a = art->palettes[d->palette][q->slot], *b = &ppu->cgram[128 + art->live[s].palette * 16];
     for (int c = 1; c < 16; c++)
-      for (int i = 0; i < 3; i++) far += abs(Channel(a[c], i) - Channel(b[c], i));
+      for (int i = 0; i < 3; i++) far += abs(ArtChannel(a[c], i) - ArtChannel(b[c], i));
   }
   return far;
 }
@@ -350,7 +322,7 @@ static void Dress(SnesSpriteArt *art, const Ppu *ppu, const Drawing *d, int x, i
                              (plane2 >> (bit + 8) & 1) << 3;
         const int ax = q->x + (turn & 1 ? q->size - 1 - c : c), ay = q->y + (turn & 2 ? q->size - 1 - r : r);
         const unsigned change = U16(d->change + 2 * (ay * d->w + ax));
-        *out = dot && (change & 0x8000) ? Changed(colors[dot], change, gain) : 0;
+        *out = dot && (change & 0x8000) ? ArtChanged(colors[dot], change, gain) : 0;
       }
     /* Titles stack the same piece; every copy in these colours takes the art. */
     const uint16_t *shown = art->colors[s];
@@ -384,7 +356,7 @@ static unsigned Tile(SnesSpriteArt *art, Ppu *ppu, unsigned tile, unsigned palet
     bool dimmed = true;
     for (int c = 1; c < 16; c++)
       for (int i = 0; i < 3; i++) {
-        const int by = Channel(a[c], i) - Channel(live[c], i);
+        const int by = ArtChannel(a[c], i) - ArtChannel(live[c], i);
         far += abs(by);
         dimmed &= by >= 0;
       }
@@ -401,7 +373,7 @@ static unsigned Tile(SnesSpriteArt *art, Ppu *ppu, unsigned tile, unsigned palet
       const unsigned a = v[y] >> (7 - x), b = v[y + 8] >> (7 - x);
       const unsigned dot = (a & 1) | (a >> 7 & 2) | (b & 1) << 2 | (b >> 7 & 2) << 2;
       const unsigned change = U16(best->change + 2 * (y * 8 + x));
-      *out = dot && (change & 0x8000) ? Changed(live[dot], change, gain) : 0;
+      *out = dot && (change & 0x8000) ? ArtChanged(live[dot], change, gain) : 0;
       *below = *out && best->kind == 2 ? Below(live[dot], change, gain) : 0;
       if (*below) ppu->tileArtBelow = (const uint16_t (*)[64])art->tile_below;
     }
@@ -466,7 +438,7 @@ static const int *TextGain(SnesSpriteArt *art, const Ppu *ppu, unsigned palette)
   for (int i = 0; i < 3; i++) {
     int sa = 0, sb = 0, aa = 0, ab = 0;
     for (int c = 0; c < 3; c++) {
-      const int x = Channel(own[c], i), y = Channel(live[c], i);
+      const int x = ArtChannel(own[c], i), y = ArtChannel(live[c], i);
       sa += x; sb += y; aa += x * x; ab += x * y;
     }
     const int var = 3 * aa - sa * sa, cov = 3 * ab - sa * sb, gain = var > 0 && cov > 0 ? cov * 256 / var : 0;
@@ -510,7 +482,7 @@ static uint16_t Text(void *context, const Ppu *ppu, uint16_t pixel, unsigned x, 
     }
   }
   const uint32_t change = art->known[at].change;
-  return change & 0x8000 ? Changed(color, change & 0x7fff, TextGain(art, ppu, pixel >> 2 & 7)) & 0x7fff : color;
+  return change & 0x8000 ? ArtChanged(color, change & 0x7fff, TextGain(art, ppu, pixel >> 2 & 7)) & 0x7fff : color;
 }
 
 static void Frame(void *context, Ppu *ppu) {

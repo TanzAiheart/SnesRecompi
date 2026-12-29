@@ -3162,6 +3162,7 @@ static NOINLINE void PpuDrawHiresSubDots(Ppu *ppu, uint y,
 }
 
 static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
+  if (ppu->mapArt && (int)y <= ppu->tileArtLine) ppu->mapArtFrame(ppu->mapArtContext, ppu);
   ppu->tileArtLine = (int)y;
   ppu->textArtRow = -1;
   const bool hires = ppu->hiresBuffer && PPU_pseudoHires(ppu) && y <= 240;

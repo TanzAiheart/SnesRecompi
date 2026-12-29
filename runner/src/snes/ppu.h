@@ -416,6 +416,11 @@ struct Ppu {
   uint16_t (*textArt)(void *context, const struct Ppu *ppu, uint16_t pixel, unsigned x, unsigned y);
   int textArtRow;
   uint16_t textArtX[kPpuBufWidth];
+  /* Whole-map art (map_art.h): the colour of a dot of the first two layers of a
+   * Mode 1 picture, with bit 15, or 0. mapArtFrame comes before the first line. */
+  uint16_t (*mapArt)(void *context, const struct Ppu *ppu, uint16_t pixel, int x);
+  void (*mapArtFrame)(void *context, const struct Ppu *ppu);
+  void *mapArtContext;
   /* Per-source isolated priority pixels for generic host-overlay captures. */
   PpuPixelPrioBufs overlayBuffers[kPpuOverlaySource_Count];
   PpuOverlayCapture overlayCaptures[kPpuOverlaySource_Count];
@@ -496,6 +501,10 @@ uint16_t PpuTileArtColor(const Ppu *ppu, uint16_t pixel, size_t x);
 uint16_t PpuTileArtBelow(const Ppu *ppu, uint16_t pixel, size_t x);
 static inline uint16_t PpuPixelColor(const Ppu *ppu, uint16_t pixel, size_t x) {
   unsigned layer=(pixel>>8)&15;
+  if (ppu->mapArt && layer<2) {
+    const uint16_t color=ppu->mapArt(ppu->mapArtContext, ppu, pixel, (int)x-kPpuLineBorder);
+    if (color) return color&0x7fff;
+  }
   if (ppu->tileArt && layer<2) return PpuTileArtColor(ppu, pixel, x);
   if (ppu->textArt && layer==2 && ppu->textArtRow>=0)
     return ppu->textArt(ppu->objectArtContext, ppu, pixel, ppu->textArtX[x], (unsigned)ppu->textArtRow);
