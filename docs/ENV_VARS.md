@@ -1925,7 +1925,7 @@ Scripts, captures, replays, netplay and `SNESRECOMP_RTC_EPOCH` leave it on emula
 - Values (inferred from the read): number
 - Read as: `const char *fixed = getenv("SNESRECOMP_RTC_EPOCH");`
 - Read at: [runner/src/snes/rtc4513.c:331](../runner/src/snes/rtc4513.c#L331), [runner/src/desktop/host_main.c:9638](../runner/src/desktop/host_main.c#L9638)
-- Mentioned in: [docs/APP_MENU.md](../docs/APP_MENU.md)
+- Mentioned in: [docs/APP_MENU.md](../docs/APP_MENU.md), [docs/CART_CLOCK.md](../docs/CART_CLOCK.md)
 
 ### `SNESRECOMP_RUNAHEAD`
 
@@ -3592,7 +3592,7 @@ Scripts, captures, replays, netplay and `SNESRECOMP_RTC_EPOCH` leave it on emula
 - Values (inferred from the read): read through `HostGetenv(name)`
 - Read as: `if (HostGetenv("RTC_FOLLOW")) clock_follows = atoi(HostGetenv("RTC_FOLLOW")) != 0;`
 - Read at: [runner/src/desktop/host_main.c:9639](../runner/src/desktop/host_main.c#L9639)
-- Mentioned in: [docs/APP_MENU.md](../docs/APP_MENU.md)
+- Mentioned in: [docs/APP_MENU.md](../docs/APP_MENU.md), [docs/CART_CLOCK.md](../docs/CART_CLOCK.md)
 
 ### `SNESRECOMP_RUN_FRAMES`
 
@@ -4115,7 +4115,7 @@ SNESREF_HEADLESS: non-0 runs without SDL video or live input, unpaced; scripted 
 
 For reproducible gameplay, set `SNESREF_INPUT_FILE` to a text file containing `start-frame:duration:hex-mask`, one event per line. The mask layout is `B,Y,Select,Start,Up,Down,Left,Right,A,X,L,R` from bit 0 through bit 11. Frame dumps are controlled by `SNESREF_FRAME_DUMP_DIR` and the optional `SNESREF_FRAME_DUMP_FROM`, `_TO`, and `_STEP` variables.
 
-- Description from: first doc mention, [README.md:479](../README.md#L479)
+- Description from: first doc mention, [README.md:480](../README.md#L480)
 - Read as: `{ const char* input = getenv("SNESREF_INPUT_FILE");`
 - Read at: [tools/snesref/frontend.cpp:1243](../tools/snesref/frontend.cpp#L1243)
 - Mentioned in: [README.md](../README.md)
