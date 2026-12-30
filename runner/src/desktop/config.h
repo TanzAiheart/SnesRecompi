@@ -138,7 +138,8 @@ typedef struct Config {
   // This is host presentation state, not emulated game state.
   bool widescreen;
   /* With widescreen: fill the output's shape instead of 16:9 (the Android menu's
-   * Full screen). A port reads it in its prepare_frame. Not in config.ini. */
+   * Full screen). A port reads it in its prepare_frame. Read from config.ini
+   * (WidescreenFill), but never written there. */
   bool widescreen_fill;
   bool display_perf_title;
   /* [General] RetroAchievements: Casual achievements. On by default; the host

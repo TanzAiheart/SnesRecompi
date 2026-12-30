@@ -51,6 +51,8 @@ public class GameMenu extends View {
         default boolean hasWidescreen() { return false; }
         /** Its wider picture can also take the screen's own shape. */
         default boolean hasFullScreen() { return false; }
+        /** Offer to stretch the 4:3 picture over the whole screen. */
+        default boolean hasStretched() { return true; }
         /** The port reports its effects (SoundTimingFrame): offer the readout. */
         default boolean hasSoundTiming() { return false; }
         /** The title draws a map of the area with a button of its own: offer it. */
@@ -79,9 +81,12 @@ public class GameMenu extends View {
         /** Runs then.done(true or false) once the emulation thread has answered. */
         void await(int sequence, Done then) { poll(sequence, then, 0); }
 
+        /** Two minutes: the first requests wait for the game to start. */
+        private static final int TRIES = 4800;
+
         private void poll(int sequence, Done then, int tries) {
             int result = nativeResult(sequence);
-            if (result < 0 && tries < 200) ui.postDelayed(() -> poll(sequence, then, tries + 1), 25);
+            if (result < 0 && tries < TRIES) ui.postDelayed(() -> poll(sequence, then, tries + 1), 25);
             else then.done(result == 1);
         }
 
@@ -237,11 +242,23 @@ public class GameMenu extends View {
 
     // ---- choices ----
 
-    private int shapes() { return !host.hasWidescreen() ? 3 : host.hasFullScreen() ? 5 : 4; }
+    private static final int STRETCHED = 2, WIDE = 3, FULL = 4;
+
+    private boolean offers(int shape) {
+        return shape == STRETCHED ? host.hasStretched() : shape == WIDE ? host.hasWidescreen()
+                : shape != FULL || host.hasWidescreen() && host.hasFullScreen();
+    }
+
+    private int nextShape(int dir) {
+        int s = shape();
+        do s = (s + dir + SHAPES.length) % SHAPES.length; while (!offers(s));
+        return s;
+    }
 
     private int shape() {
         int s = prefs.getInt("shape", 0);
-        return s >= 0 && s < shapes() ? s : 0;
+        if (s == STRETCHED && !offers(s) && offers(FULL)) s = FULL;   // what fills the screen now
+        return s >= 0 && s < SHAPES.length && offers(s) ? s : 0;
     }
 
     private int shader() {
@@ -410,7 +427,7 @@ public class GameMenu extends View {
         }
         switch (row.id) {
             case "shape": {
-                int s = (shape() + dir + shapes()) % shapes();
+                int s = nextShape(dir);
                 e.putInt("shape", s).apply();
                 engine.post(SCREEN, SHAPE_VALUES[s], null);
                 break;
