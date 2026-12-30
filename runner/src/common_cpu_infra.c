@@ -1645,7 +1645,14 @@ Snes *SnesInit(const uint8 *data, int data_size) {
 
 /* cpu_state.h, cpu_aot_fetch. */
 void cpu_aot_fetch_dma(CpuState *cpu, uint16 pc) {
+    extern int g_interp_apu_driving;
     const uint64_t before = g_snes_dma_charged;
+    /* The DMA's own accesses are timed by its slots, as under an interpreted
+     * fetch: no synthetic beam step for a $4212 it copies, no per-touch APU
+     * catch-up. */
+    const int driving = g_interp_apu_driving;
+    g_interp_apu_driving = 1;
     (void)cpu_read8(cpu, cpu->PB, pc);
+    g_interp_apu_driving = driving;
     g_cpu_aot_fetch_dma = g_snes_dma_charged - before;
 }
