@@ -41,3 +41,11 @@ one run of 1,100 frames for a fault that looked like a random freeze.
 
 Both games of a pair run at once, so the two times compare fairly, but they are
 not the speed of either alone. A PC's time says little about a phone's.
+
+## Look at the pictures, not only the score
+
+Two builds that both sit on the title screen match perfectly and prove nothing.
+Before trusting a result, open a few late screenshots from every run and check
+that the save loaded. Input timed for one version of a game can miss in another:
+a translation patch that adds credits screens moves the load by hundreds of
+frames. Give each version its own load presses.
