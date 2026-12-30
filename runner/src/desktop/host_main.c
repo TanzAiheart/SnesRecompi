@@ -11473,6 +11473,9 @@ static bool RunAndroidRequest(const SnesAndroidRequest *r) {
     g_config.volume = r->value;
     ApplyVolume();
     return true;
+  case kSnesAndroid_FastTransitions:
+    snesrecomp_set_fast_transitions(r->value != 0);
+    return true;
   case kSnesAndroid_ClockSkip:
     return r->value ? r->value > 0 && RtlCartClockSkip((uint64_t)r->value)
                     : RtlCartClockSetToHost();

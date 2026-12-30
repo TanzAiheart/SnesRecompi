@@ -29,7 +29,7 @@ new port; don't trim or restyle it per game.
 | Tab | Rows, with their first value |
 |---|---|
 | Display | Aspect ratio: 4:3 (TV) · Shader: Off |
-| Controls | Touch controls: Auto · Button size: 100% · Button opacity: 60% · Vibrate on press: On · Reset touch controls |
+| Controls | Touch controls: Auto · Button size: 100% · Button opacity: 60% · Vibrate on press: Light · Reset touch controls |
 | Audio | Volume: 100% |
 | Saves | Quick save · Quick load · Slot: 1 · Save to slot · Load slot |
 | System | Game speed: Normal · Show FPS: Off · Reset game · Return to launcher |
@@ -42,6 +42,10 @@ says it has it:
 | `hasWidescreen()`, `hasFullScreen()` | Display, Aspect ratio: 16:9 (widescreen), Full screen |
 | `pack()`, `titlePacks()` | the Enhancements tab, with the pack's own settings |
 | `hasAreaMap()` | Controls: Map button |
+| `gameOptions()`, `gameOption()` | the Game tab, with the title's own choices (tweaks) |
+| `rumbleEvents()` | Controls: Rumble, and a switch for each event ([RUMBLE.md](RUMBLE.md)) |
+| `hasCornerMap()` | Display: Mini map (Off, Small, Medium, Large) |
+| `hasFastTransitions()` | System: Fast transitions |
 | `hasMusicPack()` | Audio: Music |
 | `hasSoundTiming()`, `hasReports()` | System: Sound timing test, Report button |
 
@@ -64,9 +68,14 @@ visible. `resumeGame()` is the reverse. Keep the game paused when the app comes
 back with the menu open.
 
 The Controls tab writes the `overlay` preferences: `visible` (absent = automatic),
-`size` and `opacity` in percent, `haptics`. The title applies them in
+`size` and `opacity` in percent, `tick` (0 to 3; `haptics` in older versions). The title applies them in
 `controlsChanged()`. **Reset touch controls** removes these four and calls `resetPlaces()`, where
 the title forgets buttons the player has moved. Everything else is in the `menu` preferences.
+
+A choice of the title itself is a `GameMenu.Option`: a key, a name, a line of help, the place of the first
+choice and the choices. `gameOption(key, choice)` gets each one at the start and after a change, on the UI
+thread. The game is paused then, but the first call may come before it runs: keep the value, and apply
+it in `on_machine_ready` too.
 
 A port with a map of its own returns true from `hasAreaMap()`. The tab then has **Map
 button** (`overlay` preference `map`), off until the player turns it on. The title draws the

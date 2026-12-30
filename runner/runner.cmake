@@ -1511,6 +1511,8 @@ function(snesrecomp_target_desktop_host target)
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/presentation_history.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/host_relaunch.c
         ${SNESRECOMP_RUNNER_ROOT}/src/desktop/sound_timing.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/snes_rumble.c
+        ${SNESRECOMP_RUNNER_ROOT}/src/desktop/area_map.c
         ${SNESRECOMP_RUNNER_ROOT}/src/snes_motion.c)
     # Smooth motion's transformed render fans its phases out to the shared
     # render workers (snes_motion.c); they sleep unless a title draws one.

@@ -1020,6 +1020,12 @@ else
     echo "  (skipped: no SDL headers)"
 fi
 
+echo "=== rumble from sound effects (merge, levels, events) ==="
+"$CC" -std=c11 -Wall -Wextra -Werror -O1 -UNDEBUG \
+    -I "$ROOT/runner/src/desktop" \
+    "$ROOT/tests/host/snes_rumble_test.c" -o "$OUT/snes_rumble_test"
+"$OUT/snes_rumble_test"
+
 echo "=== desktop pacing clock (refresh lock, vsync estimate, automatic frame delay) ==="
 # A simulated clock and display: no window, no real waiting.
 "$CC" -std=c11 -Wall -Wextra -Werror -O1 -UNDEBUG \

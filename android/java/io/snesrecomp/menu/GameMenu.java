@@ -74,12 +74,39 @@ public class GameMenu extends View {
         default File[] titlePacks() { return new File[0]; }
         /** The choice of a setting the pack has for the title itself ("own"). */
         default void packSetting(String key, int value) { }
+        /** Choices of the title itself (tweaks, extras): the Game tab. */
+        default List<Option> gameOptions() { return new ArrayList<>(); }
+        /** One of them, by its place in the choices: at the start and after each change. */
+        default void gameOption(String key, int choice) { }
+        /** What the game rumbles for (docs/RUMBLE.md), in the order of its event bits. */
+        default String[] rumbleEvents() { return new String[0]; }
+        /** Strength 0 (off) to 3, and a bit for each event that is on. */
+        default void rumble(int level, int events) { }
+        /** Let the player feel the strength just chosen. */
+        default void rumblePreview() { }
+        /** The title gives a map of the area for the corner of the picture. */
+        default boolean hasCornerMap() { return false; }
+        /** The corner map's choices changed, or the shape of the picture did. */
+        default void cornerMapChanged() { }
+        /** The title fades and loads in silence: offer to skip that. */
+        default boolean hasFastTransitions() { return false; }
         /** The cartridge has a clock the game waits on: offer to move it forward. */
         default boolean hasClock() { return false; }
         /** Days worth going to, by the calendar of the game. */
         default List<Day> clockDays() { return new ArrayList<>(); }
         /** Shown before a skip of an hour or more; null = nothing to say. */
         default String clockWarning() { return null; }
+    }
+
+    /** A choice of the title's own; its value is kept as "game." + key. */
+    public static final class Option {
+        final String key, name, help;
+        final String[] choices;
+        final int first;
+        /** first = the choice before the player makes one; help = one line, or null. */
+        public Option(String key, String name, String help, int first, String... choices) {
+            this.key = key; this.name = name; this.help = help; this.first = first; this.choices = choices;
+        }
     }
 
     /** A yearly date, and how many days it lasts. */
@@ -147,12 +174,12 @@ public class GameMenu extends View {
 
     // SnesAndroidCommand (runner/src/desktop/android_host.h)
     static final int SAVE_STATE = 0, LOAD_STATE = 1, RESET = 2, SPEED = 3, VOLUME = 4, SHOW_FPS = 5,
-            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9, MUSIC = 10, MODE7 = 11, CLOCK_SKIP = 40;
+            SCREEN = 6, SHADER = 7, SOUND_TIMING = 8, AUDIO_OUTPUT = 9, MUSIC = 10, MODE7 = 11, CLOCK_SKIP = 40, FAST_TRANSITIONS = 41;
     /** SNES_SAVESTATE_SLOTS: slots 0 to 11, and the quick slot after them. */
     private static final int SLOTS = 12, QUICK_SLOT = 12;
 
-    private static final String[] TABS = { "Display", "Enhancements", "Controls", "Audio", "Saves", "System", "Time" };
-    private static final int DISPLAY = 0, ENHANCEMENTS = 1, CONTROLS = 2, AUDIO = 3, SAVES = 4, SYSTEM = 5, TIME = 6;
+    private static final String[] TABS = { "Display", "Enhancements", "Controls", "Audio", "Saves", "System", "Time", "Game" };
+    private static final int DISPLAY = 0, ENHANCEMENTS = 1, CONTROLS = 2, AUDIO = 3, SAVES = 4, SYSTEM = 5, TIME = 6, GAME = 7;
     /** The most any tab has without a pack; the rows are as high as these need. */
     private static final int ROWS = 6;
     private static final String[] SKIP_NAMES = { "10 minutes", "50 minutes", "1 hour", "6 hours", "1 day", "1 week", "30 days" };
@@ -168,6 +195,9 @@ public class GameMenu extends View {
     private static final int[] SPEEDS = { 1, 2, 3, 4 };
     private static final int[] VOLUMES = { 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
     private static final int[] SIZES = { 60, 70, 80, 90, 100, 110, 120, 130, 140 };
+    private static final String[] TICKS = { "Off", "Light", "Medium", "Strong" };
+    private static final String[] RUMBLES = { "Off", "Soft", "Standard", "Strong" };
+    private static final String[] MAPS = { "Off", "Small", "Medium", "Large" };
     private static final int[] OPACITIES = { 15, 30, 45, 60, 75, 90, 100 };
 
     private static final int SCRIM = 0x90060A10, PANEL = 0xF2101622, RAIL = 0xFA0C111B, LINE = 0xFF283548,
@@ -177,6 +207,8 @@ public class GameMenu extends View {
 
     /** Before the ids of the pack's rows. */
     private static final String PACK = "pack.";
+    /** The same for the title's own choices, and for the events of its rumble. */
+    private static final String OWN = "game.", EVENT = "rumble.";
 
     private static final class Row {
         final String id, label, value;
@@ -228,7 +260,37 @@ public class GameMenu extends View {
         applyPack();
         applyTiming();
         applyMusic();
+        for (Option o : host.gameOptions()) host.gameOption(o.key, chosen(o));
+        applyRumble();
+        if (host.hasFastTransitions()) engine.post(FAST_TRANSITIONS, fastTransitions() ? 1 : 0, null);
+        host.cornerMapChanged();
     }
+
+    /** The touch buttons' tick, 0 (off) to 3; older versions had a switch. */
+    public static int touchTick(SharedPreferences controls) {
+        return Math.max(0, Math.min(3, controls.getInt("tick", controls.getBoolean("haptics", true) ? 1 : 0)));
+    }
+
+    /** 0 = no corner map, else its size, 1 to 3. */
+    public int cornerMap() { return host.hasCornerMap() ? Math.max(0, Math.min(3, prefs.getInt("cornermap", 2))) : 0; }
+
+    /** Width by height of the picture as it is shown; 0 = it fills the screen. */
+    public float pictureAspect() {
+        switch (shape()) {
+            case 0: return 4f / 3f;
+            case 1: return 8f / 7f;
+            case WIDE: return 16f / 9f;
+            default: return 0;
+        }
+    }
+
+    private boolean fastTransitions() { return prefs.getBoolean("fasttransitions", true); }
+
+    private int chosen(Option o) { return Math.max(0, Math.min(o.choices.length - 1, prefs.getInt(OWN + o.key, o.first))); }
+
+    private int rumbleLevel() { return Math.max(0, Math.min(3, controls.getInt("rumble", 2))); }
+    private int rumbleMask() { return controls.getInt("rumbleevents", 0xFF); }
+    private void applyRumble() { if (host.rumbleEvents().length > 0) host.rumble(rumbleLevel(), rumbleMask()); }
 
     // ---- sound output ----
 
@@ -366,6 +428,7 @@ public class GameMenu extends View {
 
     private MenuPack pack;
     private boolean packOn;                    // the engine has one of its looks
+    private Option changedOption;              // the same on the Game tab
     private MenuPack.Setting changed;          // whose choice the bottom line explains
 
     private MenuPack.Choice chosen(MenuPack.Setting s) { return s.choices.get(s.find(prefs.getInt(s.key, 0))); }
@@ -391,6 +454,8 @@ public class GameMenu extends View {
 
     /** The line at the bottom: what the choice last changed does. */
     private String help() {
+        if (tab == GAME && changedOption != null && changedOption.help != null)
+            return changedOption.name + ": " + changedOption.help;
         if (tab != ENHANCEMENTS || pack == null) return null;
         MenuPack.Choice c = chosen(changed);
         return changed.name + " \u2013 " + c.name + ": " + c.help;
@@ -426,10 +491,10 @@ public class GameMenu extends View {
     private static Row pick(String id, String label, String value) { return new Row(id, label, value, true, false); }
     private static Row act(String id, String label, String value, boolean confirm) { return new Row(id, label, value, false, confirm); }
 
-    /** Enhancements is only there with a pack, Time with a clock in the cartridge. */
+    /** Enhancements is only there with a pack, Game with choices of the title, Time with a clock in the cartridge. */
     private int[] tabs() {
-        boolean[] there = { true, pack != null, true, true, true, true, host.hasClock() };
-        int[] order = { DISPLAY, ENHANCEMENTS, CONTROLS, AUDIO, SAVES, TIME, SYSTEM }, tabs = new int[order.length];
+        boolean[] there = { true, pack != null, true, true, true, true, host.hasClock(), !host.gameOptions().isEmpty() };
+        int[] order = { DISPLAY, ENHANCEMENTS, GAME, CONTROLS, AUDIO, SAVES, TIME, SYSTEM }, tabs = new int[order.length];
         int n = 0;
         for (int t : order) if (there[t]) tabs[n++] = t;
         return Arrays.copyOf(tabs, n);
@@ -441,6 +506,10 @@ public class GameMenu extends View {
             case DISPLAY:
                 r.add(pick("shape", "Aspect ratio", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
+                if (host.hasCornerMap()) r.add(pick("cornermap", "Mini map", MAPS[cornerMap()]));
+                break;
+            case GAME:
+                for (Option o : host.gameOptions()) r.add(pick(OWN + o.key, o.name, o.choices[chosen(o)]));
                 break;
             case ENHANCEMENTS:
                 if (pack != null)
@@ -452,8 +521,12 @@ public class GameMenu extends View {
                 r.add(pick("size", "Button size", controls.getInt("size", 100) + "%"));
                 r.add(pick("opacity", "Button opacity", controls.getInt("opacity", 60) + "%"));
                 if (host.hasAreaMap()) r.add(pick("map", "Map button", onOff(controls.getBoolean("map", false))));
-                r.add(pick("haptics", "Vibrate on press", onOff(controls.getBoolean("haptics", true))));
+                r.add(pick("tick", "Vibrate on press", TICKS[touchTick(controls)]));
                 r.add(act("resetpad", "Reset touch controls", "", true));
+                if (host.rumbleEvents().length > 0) r.add(pick("rumble", "Rumble", RUMBLES[rumbleLevel()]));
+                if (host.rumbleEvents().length > 1 && rumbleLevel() > 0)
+                    for (int i = 0; i < host.rumbleEvents().length; i++)
+                        r.add(pick(EVENT + i, "Rumble: " + host.rumbleEvents()[i], onOff((rumbleMask() >> i & 1) != 0)));
                 break;
             case AUDIO:
                 r.add(pick("volume", "Volume", prefs.getInt("volume", 100) + "%"));
@@ -483,6 +556,7 @@ public class GameMenu extends View {
             default:
                 r.add(pick("speed", "Game speed", speed == 1 ? "Normal" : speed + "x"));
                 r.add(pick("fps", "Show FPS", onOff(prefs.getBoolean("fps", false))));
+                if (host.hasFastTransitions()) r.add(pick("fasttransitions", "Fast transitions", onOff(fastTransitions())));
                 if (host.hasSoundTiming()) r.add(pick("timing", "Sound timing test", onOff(timing())));
                 if (host.hasReports()) r.add(pick("report", "Report button", onOff(controls.getBoolean("report", true))));
                 r.add(act("reset", "Reset game", "Unsaved progress is lost", true));
@@ -524,11 +598,42 @@ public class GameMenu extends View {
             invalidate();
             return;
         }
+        if (row.id.startsWith(OWN)) {
+            for (Option o : host.gameOptions()) {
+                if (!row.id.equals(OWN + o.key)) continue;
+                int now = (chosen(o) + dir + o.choices.length) % o.choices.length;
+                e.putInt(OWN + o.key, now).apply();
+                changedOption = o;
+                host.gameOption(o.key, now);
+            }
+            invalidate();
+            return;
+        }
+        if (row.id.startsWith(EVENT)) {
+            c.putInt("rumbleevents", rumbleMask() ^ 1 << Integer.parseInt(row.id.substring(EVENT.length()))).apply();
+            applyRumble();
+            invalidate();
+            return;
+        }
         switch (row.id) {
+            case "rumble":
+                c.putInt("rumble", (rumbleLevel() + dir + RUMBLES.length) % RUMBLES.length).apply();
+                applyRumble();
+                host.rumblePreview();
+                break;
+            case "cornermap":
+                e.putInt("cornermap", (cornerMap() + dir + MAPS.length) % MAPS.length).apply();
+                host.cornerMapChanged();
+                break;
+            case "fasttransitions":
+                e.putBoolean("fasttransitions", !fastTransitions()).apply();
+                engine.post(FAST_TRANSITIONS, fastTransitions() ? 1 : 0, null);
+                break;
             case "shape": {
                 int s = nextShape(dir);
                 e.putInt("shape", s).apply();
                 engine.post(SCREEN, SHAPE_VALUES[s], null);
+                host.cornerMapChanged();
                 break;
             }
             case "shader": {
@@ -565,12 +670,12 @@ public class GameMenu extends View {
                 c.putBoolean("report", !controls.getBoolean("report", true)).apply();
                 host.controlsChanged();
                 break;
-            case "haptics":
-                c.putBoolean("haptics", !controls.getBoolean("haptics", true)).apply();
+            case "tick":
+                c.putInt("tick", (touchTick(controls) + dir + TICKS.length) % TICKS.length).apply();
                 host.controlsChanged();
                 break;
             case "resetpad":
-                c.remove("visible").remove("size").remove("opacity").remove("haptics").apply();
+                c.remove("visible").remove("size").remove("opacity").remove("haptics").remove("tick").apply();
                 host.resetPlaces();
                 host.controlsChanged();
                 engine.say("Touch controls reset");
@@ -864,6 +969,13 @@ public class GameMenu extends View {
                 c.drawRect(x - u, y - u, x + u, y + u, stroke);
                 c.drawRect(x - u * 0.45f, y - u, x + u * 0.45f, y - u * 0.25f, stroke);
                 c.drawRect(x - u * 0.55f, y + u * 0.15f, x + u * 0.55f, y + u, stroke);
+                break;
+            case GAME: // three sliders
+                for (int i = -1; i <= 1; i++) {
+                    float ly = y + i * u * 0.65f;
+                    c.drawLine(x - u, ly, x + u, ly, stroke);
+                    c.drawCircle(x + (i == 0 ? -0.4f : 0.4f) * u, ly, u * 0.2f, fill);
+                }
                 break;
             case TIME: // clock
                 c.drawCircle(x, y, u * 0.95f, stroke);

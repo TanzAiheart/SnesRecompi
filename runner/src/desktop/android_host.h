@@ -25,6 +25,7 @@ typedef enum SnesAndroidCommand { /* GameMenu.java has the same numbers */
   kSnesAndroid_AudioOutput, /* the sound moved; text = the new output's name */
   kSnesAndroid_Music,       /* value = 1: recordings (MSU-1), 0: the game's own */
   kSnesAndroid_ClockSkip = 40, /* the cartridge's clock: value = seconds forward, 0 = back to real time */
+  kSnesAndroid_FastTransitions = 41, /* value = 0 or 1: skip black, silent frames */
   kSnesAndroid_Mode7 = 11   /* Mode 7 scenes: 0 = as the console draws them, or a look of
                              * the pack in the file `text`. The pack's menu has the
                              * values (docs/GPU_HD_MODE7.md): bits 0-3 map, 4-7 the art's
