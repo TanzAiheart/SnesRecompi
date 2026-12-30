@@ -1,0 +1,95 @@
+plugins { id 'com.android.application' }
+
+// Built by snesrecomp/tools/build_android.py, which sets these variables.
+def env = { String name ->
+    def value = System.getenv(name)
+    if (value == null || value.isEmpty()) throw new GradleException(name + " is not set; build with snesrecomp/tools/build_android.py")
+    return value
+}
+def abiList = (project.findProperty('abis') ?: 'arm64-v8a').toString().split(',')
+def signingPrefix = '@SIGNING_PREFIX@'
+def hasSigning = System.getenv(signingPrefix + '_KEYSTORE') != null
+// The project's own key (android/signing/README.md). Keep it: only a build
+// signed with the same key installs over the one on the phone.
+def appKey = file(env('SNESRECOMP_TITLE_ROOT') + '/android/signing/app.keystore')
+// The launcher checks the picked ROM against rom_identity.txt, the same file
+// the desktop build reads, so the digest lives in one place.
+def romIdentity = [:]
+file(env('SNESRECOMP_TITLE_ROOT') + '/rom_identity.txt').eachLine { line ->
+    def m = line =~ /^\s*([a-z0-9_]+)\s*=\s*(\S.*?)\s*$/
+    if (m) romIdentity[m[0][1]] = m[0][2]
+}
+
+android {
+    namespace '@PACKAGE@'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId '@PACKAGE@'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName file(env('SNESRECOMP_TITLE_ROOT') + '/VERSION').text.trim()
+        ndk { abiFilters(*abiList) }
+        buildConfigField 'String', 'ROM_FILE', '"' + romIdentity['rom_file'] + '"'
+        buildConfigField 'String', 'ROM_SHA256', '"' + romIdentity['expected_sha256'] + '"'
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static',
+                    '-DCMAKE_BUILD_TYPE=Release',
+                    '-DSNESRECOMP_BUILD_PROFILE=release', // the default, quick, is -O1
+                    '-DSNESRECOMP_GENERATED_DIR=' + env('SNESRECOMP_GENERATED_DIR'),
+                    '-DSNESRECOMP_ANDROID_DEPENDENCIES=' + env('SNESRECOMP_ANDROID_DEPENDENCIES'),
+                    '-DSNESRECOMP_NATIVE_MODULES_DIR=' + env('SNESRECOMP_NATIVE_MODULES_DIR'),
+                    '-DPython3_EXECUTABLE=' + (System.getenv('Python3_EXECUTABLE') ?: 'python3')
+                targets '@EXECUTABLE@', 'SDL3-shared'
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path file(env('SNESRECOMP_TITLE_ROOT') + '/CMakeLists.txt')
+            version '3.31.6'
+        }
+    }
+    sourceSets {
+        main {
+            java.srcDirs += [env('SNESRECOMP_ANDROID_DEPENDENCIES') + '/SDL/android-project/app/src/main/java']
+        }
+    }
+    signingConfigs {
+        app {
+            storeFile appKey
+            keyAlias 'androiddebugkey'
+            storePassword 'android'
+            keyPassword 'android'
+        }
+        if (hasSigning) {
+            release {
+                storeFile file(System.getenv(signingPrefix + '_KEYSTORE'))
+                keyAlias System.getenv(signingPrefix + '_KEY_ALIAS')
+                storePassword System.getenv(signingPrefix + '_STORE_PASSWORD')
+                keyPassword System.getenv(signingPrefix + '_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            // Native code is always optimised; the game is unplayable at -O0.
+            jniDebuggable false
+            signingConfig signingConfigs.app
+        }
+        release {
+            minifyEnabled false
+            signingConfig hasSigning ? signingConfigs.release : signingConfigs.app
+        }
+    }
+    buildFeatures { buildConfig true }
+    packagingOptions { jniLibs { useLegacyPackaging true } }
+    lint { abortOnError false }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

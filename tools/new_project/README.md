@@ -69,6 +69,11 @@ same publish order for the same reason: scaffold + CI → commit → `gh repo
 create` (no push) → generate/build → one push. Pushing earlier leaves a second
 "initial" commit that collides when the script is re-run.
 
+## Android
+
+Once the game builds, `snesrecomp/tools/new_android/add_android.py` adds an Android
+app to the project: [`docs/ANDROID_APP.md`](../../docs/ANDROID_APP.md).
+
 ## Existing projects: the release workflow on its own
 
 A project that predates the scaffolder, or was cut before the CI template

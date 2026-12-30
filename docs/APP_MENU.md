@@ -6,6 +6,9 @@ replaces the fork's settings menu, save-state browser and rewind, which are only
 built with `-DSNESRECOMP_OLD_MENUS=ON`; their files stay, so that updates of the
 fork merge.
 
+A new port gets the menu, the first screen and the touch controls together, ready made:
+[ANDROID_APP.md](ANDROID_APP.md).
+
 | Part | File |
 |---|---|
 | Menu | `android/java/io/snesrecomp/menu/GameMenu.java` |
@@ -47,7 +50,7 @@ Add a row that any game could use here, behind a `has…()` that is false by def
 
 ## Using it in a title
 
-In the activity that hosts the game, once SDL's layout exists:
+`SnesGameActivity` does all of this. A port with an activity of its own does it once SDL's layout exists:
 
 ```java
 menu = new GameMenu(this, this);   // the activity implements GameMenu.Host
@@ -122,6 +125,6 @@ page.say("");                                          // a line over the button
 page.sheet("Save file", null).row(null, "Export save", "", this::exportSave).show();
 ```
 
-The page knows no game: the ROM check, packs, saves and texts are the title's. Its activity has to
+The page knows no game. `SnesLauncherActivity` puts the ROM check, saves and logs on it; packs and texts are the title's. Its activity has to
 handle `orientation|screenSize|smallestScreenSize|screenLayout` itself (`android:configChanges`), so
 that turning the device doesn't restart an import. Keep actions that are used once in a sheet.

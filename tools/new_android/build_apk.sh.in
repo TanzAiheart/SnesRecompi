@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Build the Android app from your own ROM.
+#   scripts/build_apk.sh <rom> <work-dir> [abis, default arm64-v8a]
+# Needs ANDROID_HOME (platform 35, build-tools 35.0.0, NDK 27.2.12479018,
+# cmake 3.31.6) and Java 17+. android/ must be committed: only tracked files
+# are copied into the build.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd); ROM=$(realpath "$1"); mkdir -p "$2"; W=$(realpath "$2"); ABIS=${3:-arm64-v8a}
+python3 - "$ROOT" "$W/content.zip" <<'P'
+import pathlib, sys, zipfile
+root, out = pathlib.Path(sys.argv[1]), sys.argv[2]
+with zipfile.ZipFile(out, 'w') as z:
+    for name in ('LICENSE', 'CREDITS.md'):
+        if (root / name).is_file(): z.writestr(zipfile.ZipInfo('licenses/' + name), (root / name).read_bytes())
+P
+python3 "$ROOT/snesrecomp/tools/build_android.py" --title "$ROOT" --rom "$ROM" --build-dir "$W/build" \
+  --cache "$W/cache" --desktop-package "$W/content.zip" \
+  --desktop-package-sha256 "$(sha256sum "$W/content.zip" | cut -d' ' -f1)" --debug --abis "$ABIS"
+find "$W/build/android-project/app/build/outputs" -name '*.apk'
+# A build that was stopped halfway can leave the next one with classes missing.
+find "$W/build/android-project/app/build/outputs" -name '*.apk' -print0 | xargs -0 python3 -c '
+import sys, zipfile
+for p in sys.argv[1:]:
+    z = zipfile.ZipFile(p)
+    dex = b"".join(z.read(n) for n in z.namelist() if n.endswith(".dex"))
+    for c in ("org/libsdl/app/SDLActivity", "@PACKAGE_PATH@/GameActivity", "io/snesrecomp/app/SnesGameActivity", "io/snesrecomp/menu/GameMenu"):
+        # Its own source name is only there with the class itself.
+        if c.rsplit("/", 1)[1].encode() + b".java" not in dex: sys.exit(p + ": " + c + " is missing; build again in an empty folder")
+'

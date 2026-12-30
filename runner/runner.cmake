@@ -1529,6 +1529,7 @@ function(snesrecomp_target_desktop_host target)
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_share.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_host.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_menu.c
+            ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_app.c
             ${SNESRECOMP_RUNNER_ROOT}/src/desktop/android_present.c)
         if(SNESRECOMP_GLES3_SHADERS)
             snesrecomp_target_gles3_shaders(${target})
