@@ -3712,16 +3712,23 @@ static void rtl_read_clock(void) {
   fclose(f);
 }
 
-static int rtl_write_clock(void) {
+size_t RtlCartClockImage(char *path, size_t path_size, uint8 out[RTL_CART_CLOCK_SIZE]) {
+  typedef char fits[RTC4513_BLOB_SIZE == RTL_CART_CLOCK_SIZE ? 1 : -1];
+  (void)sizeof(fits);
   Rtc4513 *rtc = rtl_cart_clock();
-  if (!rtc) return 1;
-  char path[RTL_SAVE_PATH_MAX];
-  uint8 blob[RTC4513_BLOB_SIZE];
-  if (!rtl_clock_path(path, sizeof(path))) return 0;
+  if (!rtc || !rtl_clock_path(path, path_size)) return 0;
   spc7110_sync(g_snes->cart->spc7110, g_cpu.master_cycles);
   if (s_clock_follows) RtlCartClockUpdate();   /* the file is stamped with now */
-  rtc4513_store(rtc, blob, rtc4513_host_time());
-  return RtlWriteSramImage(path, blob, sizeof(blob));
+  rtc4513_store(rtc, out, rtc4513_host_time());
+  return RTC4513_BLOB_SIZE;
+}
+
+static int rtl_write_clock(void) {
+  if (!rtl_cart_clock()) return 1;
+  char path[RTL_SAVE_PATH_MAX];
+  uint8 blob[RTC4513_BLOB_SIZE];
+  const size_t size = RtlCartClockImage(path, sizeof(path), blob);
+  return size && RtlWriteSramImage(path, blob, size);
 }
 
 void RtlReadSram(void) {

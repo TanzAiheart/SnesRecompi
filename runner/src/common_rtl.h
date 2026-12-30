@@ -342,6 +342,9 @@ int64_t RtlCartClockNow(void);
 /* Move it forward, as if the console had been off that long. */
 bool RtlCartClockSkip(uint64_t seconds);
 bool RtlCartClockSetToHost(void);
+/* Its file's path and contents, for a writer of the battery save. 0 without a clock. */
+enum { RTL_CART_CLOCK_SIZE = 16 };
+size_t RtlCartClockImage(char *path, size_t path_size, uint8 out[RTL_CART_CLOCK_SIZE]);
 /* Returns 1 when the battery file was durably replaced, 0 on any failure
  * (the previous file is left in place). */
 int RtlWriteSram(void);
