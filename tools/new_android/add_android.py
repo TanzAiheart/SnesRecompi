@@ -125,10 +125,16 @@ def main():
         made.append('android/signing/app.keystore')
 
     path = project / 'title.json'
-    title = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {
-        'executable': executable, 'name': name, 'identity': 'rom_identity.txt', 'cfg_dir': 'recomp'}
-    if 'android' not in title:
-        title['android'] = {'project': 'android', 'sources': 'android/sources.json', 'signing_prefix': prefix}
+    title = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    before = json.dumps(title)
+    main_c = project / 'src/main.c'
+    seats = re.search(r'\.num_players\s*=\s*([1-8])\b', main_c.read_text(encoding='utf-8')) if main_c.is_file() else None
+    # What snesrecomp_add_game (cmake/SnesGame.cmake) requires.
+    for key, value in {'executable': executable, 'name': name, 'players': int(seats[1]) if seats else 1, 'identity': 'rom_identity.txt',
+                       'mods': 'mods/preloaded', 'widescreen': False, 'netplay': False, 'cfg_dir': 'recomp',
+                       'android': {'project': 'android', 'sources': 'android/sources.json', 'signing_prefix': prefix}}.items():
+        title.setdefault(key, value)
+    if json.dumps(title) != before:
         path.write_text(json.dumps(title, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
         made.append('title.json')
     if listing:

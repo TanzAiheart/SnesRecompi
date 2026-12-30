@@ -39,7 +39,10 @@ def test_adds_an_app_and_a_second_run_changes_nothing(tmp_path):
     cmake = (p / 'CMakeLists.txt').read_text()
     assert cmake.index('if(ANDROID)') < cmake.index('runner/runner.cmake)')
     assert re.search(r'SOURCES src/main\.c .*src/gen_stubs\.c', cmake)
-    assert json.loads((p / 'title.json').read_text())['android']['project'] == 'android'
+    title = json.loads((p / 'title.json').read_text())
+    assert title['android']['project'] == 'android'
+    needs = re.search(r'foreach\(_field ([a-z ]+)\)', (ROOT / 'cmake/SnesGame.cmake').read_text())[1].split()
+    assert not set(needs) - set(title)
     assert (p / 'scripts/build_apk.sh').stat().st_mode & 0o100 or sys.platform == 'win32'
     for f in p.rglob('*'):
         if f.is_file() and f.suffix not in ('.jar', '.keystore') and f.name not in ('CMakeLists.txt',):

@@ -41,6 +41,10 @@ typedef uint32_t uint32;
 #define SSM_REPEAT_RATE 1000
 static int s_open, s_mirror, s_thumbs_scanned, s_repeat_dir, s_dirty;
 static uint32_t s_prev_inputs, s_repeat_next;
+/* The question before a load or an overwrite is off here. */
+static int s_ask, s_ask_timed, s_key_cancelled;
+static uint32_t s_now, s_ask_since;
+static int cancel_ask(void) { return 0; }
 static char s_status[64];
 static int loads, saves;
 static int snes_netplay_active(void) { return 0; }
