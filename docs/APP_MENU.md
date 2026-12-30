@@ -9,6 +9,7 @@ fork merge.
 | Part | File |
 |---|---|
 | Menu | `android/java/io/snesrecomp/menu/GameMenu.java` |
+| First screen (launcher) | `android/java/io/snesrecomp/menu/LauncherPage.java` |
 | JNI | `runner/src/desktop/android_menu.c` |
 | Requests, run on the emulation thread | `runner/src/desktop/android_host.h`, `RunAndroidRequest` in `host_main.c` |
 | Shaders | `runner/assets/shaders` |
@@ -74,3 +75,26 @@ There is no menu on a PC yet. The save-state, speed and volume hotkeys work ther
 
 A PC build with `SNES_HOST_ANDROID_REQUESTS=1` and `android_host.c` runs the same
 requests. `GameMenu.Engine` can be replaced to test the menu without a game.
+
+## The first screen
+
+`LauncherPage` is the first screen for every port: title, version, one big button, and cards with a
+row for each thing the player can add or change. A row shows what is in use on the right. Held
+sideways it has two columns, and it works with a controller. New ports use this page and don't draw
+their own.
+
+```java
+page = new LauncherPage(this, "Title", BuildConfig.VERSION_NAME, accentColor);
+LauncherPage.Section packs = page.section("Packs");
+music = packs.row(LauncherPage.Icon.MUSIC, "Music", this::musicPack);
+setContentView(page);
+
+page.main("Play", true, this::startGame);              // "Choose ROM" while there is none
+music.set("57 tracks", LauncherPage.Tone.GOOD);        // GOOD green with a tick, OLD red, ADD in the accent colour
+page.say("");                                          // a line over the button: only when there is something to say
+page.sheet("Save file", null).row(null, "Export save", "", this::exportSave).show();
+```
+
+The page knows no game: the ROM check, packs, saves and texts are the title's. Its activity has to
+handle `orientation|screenSize|smallestScreenSize|screenLayout` itself (`android:configChanges`), so
+that turning the device doesn't restart an import. Keep actions that are used once in a sheet.
