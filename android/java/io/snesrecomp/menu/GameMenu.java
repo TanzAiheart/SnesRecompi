@@ -26,7 +26,7 @@ import java.util.List;
 /**
  * The in-game menu shared by our ports (snesrecomp docs/APP_MENU.md): a drawer with tabs on the left and rows on the right,
  * after the author's Metal Max Returns app. The game is paused while it is
- * open, and keeps being drawn, so a shader or a screen shape shows at once.
+ * open, and keeps being drawn, so a shader or an aspect ratio shows at once.
  *
  * A row with "&lt; value &gt;" steps forward when tapped, and back when the left
  * half of the value is tapped. Rows that lose something ask for a second tap.
@@ -47,7 +47,7 @@ public class GameMenu extends View {
         /** Hide the menu and unpause. */
         void resumeGame();
         void quitGame();
-        /** The port draws a wider picture itself: offer it as a screen shape. */
+        /** The port draws a wider picture itself: offer it as an aspect ratio. */
         default boolean hasWidescreen() { return false; }
         /** Its wider picture can also take the screen's own shape. */
         default boolean hasFullScreen() { return false; }
@@ -337,7 +337,7 @@ public class GameMenu extends View {
         List<Row> r = new ArrayList<>();
         switch (tab) {
             case DISPLAY:
-                r.add(pick("shape", "Screen shape", SHAPES[shape()]));
+                r.add(pick("shape", "Aspect ratio", SHAPES[shape()]));
                 r.add(pick("shader", "Shader", SHADERS[shader()]));
                 break;
             case ENHANCEMENTS:

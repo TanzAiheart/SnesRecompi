@@ -18,6 +18,33 @@ fork merge.
 shaders into `content.zip` as `assets/shaders/`; the title unpacks that file into
 its data folder.
 
+## What a new game gets
+
+A title that only implements the required `Host` methods has this menu. It is the default for every
+new port; don't trim or restyle it per game.
+
+| Tab | Rows, with their first value |
+|---|---|
+| Display | Aspect ratio: 4:3 (TV) · Shader: Off |
+| Controls | Touch controls: Auto · Button size: 100% · Button opacity: 60% · Vibrate on press: On · Reset touch controls |
+| Audio | Volume: 100% |
+| Saves | Quick save · Quick load · Slot: 1 · Save to slot · Load slot |
+| System | Game speed: Normal · Show FPS: Off · Reset game · Return to launcher |
+
+Aspect ratio offers 4:3 (TV), 8:7 (square pixels) and Stretched. Every extra is off until the title
+says it has it:
+
+| `Host` method | Adds |
+|---|---|
+| `hasWidescreen()`, `hasFullScreen()` | Display, Aspect ratio: 16:9 (widescreen), Full screen |
+| `pack()`, `titlePacks()` | the Enhancements tab, with the pack's own settings |
+| `hasAreaMap()` | Controls: Map button |
+| `hasMusicPack()` | Audio: Music |
+| `hasSoundTiming()`, `hasReports()` | System: Sound timing test, Report button |
+
+The required methods are `title()`, `version()`, `controlsChanged()`, `resumeGame()` and `quitGame()`.
+Add a row that any game could use here, behind a `has…()` that is false by default.
+
 ## Using it in a title
 
 In the activity that hosts the game, once SDL's layout exists:
@@ -45,7 +72,7 @@ port that returns true from `hasReports()`; it is in the System tab, with the ga
 counter and the sound timing test. There is no Mute: a stored one becomes volume 0.
 
 A port with its own wide picture (`SnesDesktopHostGame.native_widescreen`) returns
-true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)**, which sets
+true from `hasWidescreen()`. The menu then offers **16:9 (widescreen)** as an aspect ratio, which sets
 `g_config.widescreen`; the port's `prepare_frame` picks the frame's width from it. Set
 `widescreen_off_by_default` too, or a new `config.ini` starts wide. If it also returns true
 from `hasFullScreen()`, there is **Full screen** as well, which sets

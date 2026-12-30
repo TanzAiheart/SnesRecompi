@@ -175,6 +175,10 @@ generated code, extracted assets, saves and local build output out of Git.
 When you are ready to share a build, use the project's packaging workflow
 and include the [third-party notices](../THIRD_PARTY_ATTRIBUTION.md).
 
+For an Android app, start with the shared first screen and in-game menu in
+[The app menu](APP_MENU.md): a new game gets both with their default rows, and
+switches extras on when it has them.
+
 For the next development steps, use the [project setup reference](GAME_PROJECT_SETUP.md).
 It covers the scaffold's layout, regeneration and release tooling. The
 [scaffolder reference](../tools/new_project/README.md) documents advanced flags
