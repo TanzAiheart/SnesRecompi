@@ -316,19 +316,32 @@ static unsigned bridge_second_cycle_speed(uint32_t pc) {
  * last cycle, except the low byte of a word store, whose high byte follows;
  * then comes the next instruction: its opcode fetch, and its operand fetch or,
  * for a one-byte instruction, an internal cycle (6 clocks). */
+static uint64_t s_aot_io_fetch;     /* compiled window: its opcode and operand clocks */
+static unsigned s_aot_io_bytes;     /* and how many bytes they are */
+static uint32_t bridge_aot_pc(void);
 static bool bridge_dma_edge(uint16_t adr, SnesDmaEdge *edge) {
-    if (!s_interp_bus_timing_active || !s_access_adr || !s_interp_running) return false;
+    const bool compiled = g_cpu_aot_io != NULL;
+    if (!s_interp_bus_timing_active || !s_access_adr || (!compiled && !s_interp_running)) return false;
+    /* A compiled store reports no internal cycles; it credited all of them,
+     * with its fetch, before the write. */
+    const uint32_t idle = !compiled ? s_access_idle
+                        : g_cpu_aot_io_deferred > s_aot_io_fetch
+                        ? (uint32_t)(g_cpu_aot_io_deferred - s_aot_io_fetch) : 0u;
     uint32_t after[3];
     unsigned n = 0;
     if (adr == s_access_adr) {
-        edge->write_end = s_access_lead_lo - 2u + s_access_speed_lo + s_access_idle;
+        edge->write_end = s_access_lead_lo - 2u + s_access_speed_lo + idle;
         if (s_access_speed_hi) after[n++] = s_access_speed_hi;
     } else if (s_access_speed_hi && adr == (uint16_t)(s_access_adr + 1)) {
-        edge->write_end = s_access_lead_hi - 2u + s_access_speed_hi + s_access_idle;
+        edge->write_end = s_access_lead_hi - 2u + s_access_speed_hi + idle;
     } else {
         return false;
     }
-    const uint32_t pc = ((uint32_t)s_interp_running->k << 16) | s_interp_running->pc;
+    /* The next instruction. A compiled one is not in any interpreter context:
+     * s_interp_running is then the paused caller, or none. */
+    const uint32_t at = compiled ? bridge_aot_pc() : 0u;
+    const uint32_t pc = compiled ? (at & 0xff0000u) | (uint16_t)(at + s_aot_io_bytes)
+                      : ((uint32_t)s_interp_running->k << 16) | s_interp_running->pc;
     after[n++] = bridge_region_speed(pc);
     if (n < 2) after[n++] = bridge_second_cycle_speed(pc);
     edge->next = after[0];
@@ -431,6 +444,7 @@ static struct {
     uint64_t start;
     const CpuState *cpu;
 } s_aot_insn;
+static uint32_t bridge_aot_pc(void) { return s_aot_insn.pc24; }
 
 static void sync_cpu_to_interp(const CpuState *c, Interp816 *in);
 
@@ -889,7 +903,6 @@ static void bridge_aot_io_write16(CpuState *cpu, uint8 bank, uint16 addr, uint16
 static const CpuAotIoBus s_aot_io_bus = {
     bridge_aot_io_read8, bridge_aot_io_read16, bridge_aot_io_write8, bridge_aot_io_write16,
 };
-static uint64_t s_aot_io_fetch;
 static int s_interp_bridge_depth;   /* defined with the bridge state below */
 static int s_aot_io_apu_driving;
 
@@ -917,6 +930,7 @@ int interp_bridge_aot_io_begin(CpuState *cpu, uint32_t fetch, unsigned fetch_byt
     s_access_adr = 0;
     s_interp_bus_timing_active = 1;
     s_aot_io_fetch = fetch;
+    s_aot_io_bytes = fetch_bytes;
     g_cpu_aot_io_deferred = 0;
     g_cpu_aot_io = &s_aot_io_bus;
     return 1;

@@ -661,9 +661,11 @@ static RecompReturn s8r_variant(CpuState *cpu) {
         return interp_bridge_lle_yield_unwind(cpu, S8R_PC + 1);
     abort();   /* the IRQ is due: the poll after the instruction takes it */
 }
-/* S_IO cases: LDA $2140 (m=1), STA $2100 (m=1), STA $2116 (m=0, a claimed word). */
+/* S_IO cases: LDA $2140 (m=1), STA $2100 (m=1), STA $2116 (m=0, a claimed word),
+ * STA $420B (m=1), whose DMA is placed by the instruction after it. */
 static const struct { uint8_t op; uint16_t adr; int write, word; } k_io_cases[] = {
     {0xAD, 0x2140, 0, 0}, {0x8D, 0x2100, 1, 0}, {0x8D, 0x2116, 1, 1},
+    {0x8D, 0x420B, 1, 0},
 };
 /* What region-paced emission does for one such instruction: open the window,
  * precharge fetch (+ internal clocks, none for these), access the bus through
@@ -675,6 +677,7 @@ static void fake_compiled_io(CpuState *cpu) {
     const int driving = g_interp_apu_driving;
     g_io_opened = interp_bridge_aot_io_begin(cpu, fetch, 3);
     if (!g_io_opened) return;
+    cpu_aot_insn_begin(cpu, FAKE_IO);
     g_io_driving_in = g_interp_apu_driving;
     cpu_add_aot_master_cycles(cpu, fetch);
     const uint64_t writes = g_interp_bridge_write_epoch;
@@ -1947,7 +1950,7 @@ static void compiled_io_cases(void) {
           "no bridge owns the code: the window stays shut");
     for (int c = 0; c < (int)(sizeof k_io_cases / sizeof k_io_cases[0]); c++) {
         const int m16 = k_io_cases[c].word;
-        uint32_t lead[2][2]; int driving[2][2], n[2]; uint64_t charge[2], writes[2], reads[2][3];
+        uint32_t lead[2][2]; int driving[2][2], n[2]; SnesDmaEdge edge[2]; int edge_ok[2]; uint64_t charge[2], writes[2], reads[2][3];
         for (int tier = 0; tier < 2; tier++) {
             memset(RAM, 0, MEMSZ); init_cpu();
             g_c.emulation = 0; g_c.m_flag = m16 ? 0 : 1; cpu_mirrors_to_p(&g_c);
@@ -1984,7 +1987,9 @@ static void compiled_io_cases(void) {
             } else {
                 g_io_case = c; g_aot_called = 0; g_io_opened = 0;
                 load(0x8000, call, sizeof call);
+                load(FAKE_IO, insn, sizeof insn);
                 cpu_push_jsr_return_frame(&g_c);
+                g_dma_edge_ok = -1;
                 CHECK(interp_bridge_run(&g_c, 0x008000) == 1, "io %d: bounced run returns", c);
                 CHECK(g_aot_called == 1 && g_io_opened, "io %d: compiled body ran in the window", c);
                 CHECK(g_io_driving_in == 1 && g_io_driving_restored,
@@ -1995,6 +2000,7 @@ static void compiled_io_cases(void) {
                 g_io_case = -1;
             }
             n[tier] = g_probe_n;
+            edge[tier] = g_dma_edge; edge_ok[tier] = g_dma_edge_ok;
             for (int b = 0; b < 2; b++) { lead[tier][b] = g_probe_lead[b]; driving[tier][b] = g_probe_driving[b]; }
             g_probe_adr = 0;
         }
@@ -2002,6 +2008,12 @@ static void compiled_io_cases(void) {
                (unsigned)k_io_cases[c].adr, (unsigned long long)charge[0],
                (unsigned long long)charge[1], (unsigned)lead[0][0], (unsigned)lead[1][0],
                (unsigned long long)writes[0], (unsigned long long)writes[1]);
+        if (k_io_cases[c].adr == 0x420B)
+            CHECK(edge_ok[0] == 1 && edge_ok[1] == 1 && edge[0].write_end == edge[1].write_end &&
+                  edge[0].next == edge[1].next && edge[0].preempted == edge[1].preempted,
+                  "io %d: DMA edge interpreted %d %u/%u/%u compiled %d %u/%u/%u", c,
+                  edge_ok[0], edge[0].write_end, edge[0].next, edge[0].preempted,
+                  edge_ok[1], edge[1].write_end, edge[1].next, edge[1].preempted);
         CHECK(charge[0] == charge[1], "io %d: clocks interpreted %llu compiled %llu", c,
               (unsigned long long)charge[0], (unsigned long long)charge[1]);
         CHECK(n[0] == 1 + m16 && n[1] == n[0], "io %d: bytes seen %d/%d", c, n[0], n[1]);

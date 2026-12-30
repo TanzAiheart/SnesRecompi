@@ -1283,6 +1283,7 @@ if [ -f "$RECOMP_UI_SRC/recomp_launcher.h" ]; then
         -I "$ROOT/runner/src" -I "$RECOMP_UI_SRC" \
         "$ROOT/tests/mod_resources/shipped_root_test.cpp" \
         -x c++ "$ROOT/runner/src/mod_runtime.cpp" \
+        "$ROOT/tests/mod_resources/no_native_program.cpp" \
         -I "$ROOT/external/shared-cores/recomp-mod-core/include" \
         "$ROOT/external/shared-cores/recomp-mod-core/src/runtime.cpp" \
         "$ROOT/external/shared-cores/recomp-mod-core/src/rmod_crc32.c" \
