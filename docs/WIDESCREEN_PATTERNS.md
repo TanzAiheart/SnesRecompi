@@ -335,6 +335,9 @@ where a wall ends early or gets a hole about 12 tiles out and one left side with
 an extra dark band; at every width, two left sides where a wall or fence bends.
 So choose the method per side, and per width where it matters.
 
+`tools/picture_sides` solves offline, and can also finish an object that the edge cuts in half
+(flipped tiles) and leave out a figure painted into the picture.
+
 ### P2f. Check the margin source against what is on screen, every frame
 
 Inside the native 256 pixels VRAM holds the right answer, so a resolver can be
