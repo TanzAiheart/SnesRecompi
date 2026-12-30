@@ -1,449 +1,223 @@
-<p align="center">
-  <img src="docs/assets/snesrecomp-logo.png" alt="SNESRecomp" width="640">
-</p>
+# SnesRecompi
 
-# SNESRecomp
+**Turn a Super Nintendo or Super Famicom game into a native program for Windows, Linux and Android.**
 
-> ℹ️ **Note from mstan:** This repo and I are now part of [RetroPortingToolkit](https://retroportingtoolkit.com/). I remain a primary maintainer of snesrecomp alongside the team. [More info](https://1379.tech/forming-a-collective-retro-porting-toolkit/).
+SnesRecompi is a static recompiler and the runtime that goes with it. It translates a game's
+65816 machine code to C, compiles that with a normal C compiler, and runs it against a
+software model of the console: picture, sound, DMA, cartridge chips and timing. Code it
+could not translate runs in an interpreter instead, so a port works while it is still growing.
 
-**A beta static-recompilation framework for the Super Nintendo and Super
-Famicom.** SNESRecomp translates 65816 machine code into C and builds native
-applications around a shared SNES hardware runtime. Unresolved code can run
-through the interpreter tier while a port grows.
+It is a framework, not a game. There is no ROM and no game data in here: you bring your own
+cartridge dump, and each game is a project of its own that uses this one.
 
-The ecosystem now includes action games, racers, fighters and RPGs, with
-game-specific features such as **adaptive widescreen, local and online
-co-op, rollback netplay, runtime translations, MSU-1 music, save states and
-rewind**. Availability varies by title; beta describes the framework, and
-each game keeps its own release and validation status.
+> **Not an official release.** This is TanzAiheart's branch of
+> [rages4calm/snesrecomp](https://github.com/rages4calm/snesrecomp), which is a fork of
+> [RetroPortingToolKit/snesrecomp](https://github.com/RetroPortingToolKit/snesrecomp) by
+> Matthew Stanley (mstan) and contributors. Most of the engine is their work: see
+> [Credits](#credits). The licence is [noncommercial](#license).
 
-**[Create your first port](docs/GETTING_STARTED.md)** — a practical setup and
-porting guide, with no AI required. **[Choose a game](#games)** to play an
-existing port with your own ROM.
+**Start here:** [your first port](docs/GETTING_STARTED.md) ·
+[from ROM to a finished app](docs/NEW_GAME_GUIDE.md) ·
+[make an Android app](docs/ANDROID_APP.md) · [which cartridges work](#rom-compatibility)
 
-**[What this fork adds](#what-this-fork-adds)** — every feature and tool that is
-not in the official version, with its guide.
+## How it works
 
-Windows source builds use MinGW GCC/G++; MSVC is rejected at configure time.
-Titles use the engine's [shared build and packaging commands](docs/TITLE_BUILD.md).
+1. **Analyze.** A native (Rust) analyzer follows the ROM's code, tracks the CPU's register
+   widths and resolves jumps where it can.
+2. **Emit.** The routines it found become C.
+3. **Build.** Your compiler turns that, the shared runner and the game's own small amount of
+   glue code into one program.
+4. **Run.** What was not compiled is interpreted, and a routine cut off at the end of a frame
+   continues compiled in the next. Coverage from real play shows what to compile next.
 
-## What this fork adds
+The game's own logic stays the source of truth. It writes to the same hardware registers
+as on the console, and every enhancement sits on top and can be turned off.
 
-This is [rages4calm's fork](https://github.com/rages4calm/snesrecomp) of
-[RetroPortingToolKit/snesrecomp](https://github.com/RetroPortingToolKit/snesrecomp).
-Everything below is in this fork and was not in the official main branch when
-this list was checked (2026-12-21, official commit `ef5c51ca`). This fork
-includes the official branch up to that commit. Some of these features are open
-as pull requests there. The rest of this page describes the shared project.
+## What it can do
 
-**On** means a project created with this fork's scaffolder gets it without
-doing anything. **Opt-in** means the port or the player turns it on.
+**On** means a project made with the scaffolder has it without doing anything. **Per game**
+means the port has to add something, from a flag to a table of data. **Opt-in** means the
+player or the build turns it on.
 
 ### Speed
 
-| Feature | Default | Guide |
+| Feature | | Guide |
 |---|---|---|
-| Wait loops are skipped to the next event instead of being spun through, including waits on the screen registers `$4210` and `$4212`; the result is the same as spinning | On | [Idle loops](docs/IDLE_POLL.md) |
-| Per-block timing and compiled resume, so code cut off at the end of a frame continues compiled. The official version has both as options; here new ports start with them, and a whole suspended call chain resumes | On | [Building any ROM](docs/BUILD_ROM.md) |
-| Per-instruction timing work is skipped where it can change nothing | On | [`timing_horizon.h`](runner/src/timing_horizon.h) |
-| Link-time optimization | On for optimized Clang + ld.lld builds | [Performance](docs/PERFORMANCE.md) |
-| Profile-guided optimization (`SNESRECOMP_PGO`) | Opt-in | [Performance](docs/PERFORMANCE.md) |
+| Wait loops are skipped to the next event, with the same result as spinning | On | [Idle loops](docs/IDLE_POLL.md) |
+| Compiled code is timed per block and resumes after a frame's deadline | On | [Building any ROM](docs/BUILD_ROM.md) |
+| Link-time optimization with Clang and ld.lld | On | [Performance](docs/PERFORMANCE.md) |
+| Profile-guided optimization | Opt-in | [Performance](docs/PERFORMANCE.md) |
 | The game's sound driver compiled to C (2-5% less main-thread CPU on six titles) | Opt-in | [SPC700 recompiler](docs/SPC_RECOMP.md) |
+| Native Pace: the game finishes its frame instead of slowing down | Opt-in | [Native Pace](docs/NATIVE_PACE.md) |
+| Fast transitions: black, silent frames run without waiting | Per game | [New game guide](docs/NEW_GAME_GUIDE.md#3-make-it-better) |
 
-### Picture and motion
+### Picture
 
-| Feature | Default | Guide |
+| Feature | | Guide |
 |---|---|---|
-| In-between pictures for smooth motion above 60 Hz, aligned to the display | Opt-in | [Smooth motion](docs/SMOOTH_MOTION.md) |
-| Even pacing on displays that are not 60 Hz (`FramePacing = lock` or `vrr`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
-| VSync prevents tearing on displays faster than 60 Hz too, and lets go if it slows the game | On with VSync | [Frame pacing](docs/FRAME_PACING.md#tearing-on-fast-displays) |
-| Less input lag with vsync: the frame starts later and shows newer input (`AutoFrameDelay`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
-| An on-screen table of where each frame's time goes (`FrameTimePanel`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
-| Slowdown removal: the game finishes its frame instead of dropping it | Opt-in | [Native Pace](docs/NATIVE_PACE.md) |
-| RetroArch `.slangp` shader presets | Opt-in | [Slang shaders](docs/SLANG_SHADERS.md) |
-| Picture filters on Android (CRT, LCD, sharp pixels) | Opt-in | [Android filters](docs/ANDROID_SHADERS.md) |
-| Blurred borders instead of black bars (`BlurBorders`) | Opt-in | [`blur_borders.h`](runner/src/desktop/blur_borders.h) |
-| Colour-blind filters | Opt-in | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
+| Widescreen: 16:9 or as wide as the screen, up to 800 columns | Per game | [Widescreen patterns](docs/WIDESCREEN_PATTERNS.md) |
+| Side art for a still picture, made from its own tiles, live or offline | Per game | [P2e](docs/WIDESCREEN_PATTERNS.md#p2e-a-finite-still-picture-continues-from-its-own-tiles), [picture sides](tools/picture_sides/README.md) |
+| Mode 7 at up to 64 times the resolution, on the GPU | On with desktop OpenGL, per game on Android | [GPU Mode 7](docs/GPU_HD_MODE7.md) |
+| Replacement art for sprites, item icons and text, from a pack the player adds | Per game | [Sprite art](docs/SPRITE_ART.md) |
+| Replacement art for whole Mode 1 maps and for Mode 7 maps | Per game | [Map art](docs/MAP_ART.md), [Mode 7 art](docs/GPU_HD_MODE7.md#replacement-art) |
+| Shaders: Sharp Shimmerless, CRT Easymode, CRT GDV Mini Ultra Trinitron, and your own `.glslp` presets | Opt-in | [Shaders](runner/assets/shaders/README.md) |
+| RetroArch `.slangp` presets on a PC | Opt-in | [Slang shaders](docs/SLANG_SHADERS.md) |
+| In-between pictures above 60 Hz | Per game | [Smooth motion](docs/SMOOTH_MOTION.md) |
+| Even pacing on displays that are not 60 Hz, VRR, less input lag with vsync | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
+| Blurred borders and colour-blind filters | Opt-in | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
 
-### Widescreen
+### Sound and feel
 
-| Feature | Default | Guide |
+| Feature | | Guide |
 |---|---|---|
-| Side art for a finite still picture, made from its own tiles, with touch-up files for the sides that need a hand | Opt-in | [Patterns, P2e](docs/WIDESCREEN_PATTERNS.md#p2e-a-finite-still-picture-continues-from-its-own-tiles) |
-| A check of the port's margin source against what is on screen, every frame | Opt-in | [Patterns, P2f](docs/WIDESCREEN_PATTERNS.md#p2f-check-the-margin-source-against-what-is-on-screen-every-frame) |
-| A margin audit against the picture the game itself draws later (`SNESRECOMP_WS_AUDIT`) | Opt-in | [Environment variables](docs/ENV_VARS.md) |
-| A check that widescreen leaves the middle of the picture alone (`SNESRECOMP_WS_CENTER`, `tools/ws_center_check.py`) | Opt-in | [Patterns, P16](docs/WIDESCREEN_PATTERNS.md#p16-simulation-must-be-untouched-and-43-must-stay-bit-identical) |
-| Margins that show a real source or nothing, and keep other rooms on the same map sheet out | Opt-in | [Patterns, P2g and P2h](docs/WIDESCREEN_PATTERNS.md#p2g-a-margin-shows-a-real-source-or-nothing) |
+| MSU-1 music packs | Per game | [MSU-1](docs/MSU1.md) |
+| A sound output that will not open is tried again, and a slow one no longer slows the game | On | [Audio output](docs/AUDIO_OUTPUT.md) |
+| Rumble from the game's own sound effects | Per game | [Rumble](docs/RUMBLE.md) |
+| How late a sound effect is heard, measured (Android) | Per game | [Sound timing](docs/SOUND_TIMING.md) |
 
-### For players
+### Android app
 
-| Feature | Default | Guide |
+One tool adds a complete app to a game that already builds on a PC. The game project
+only holds what is its own.
+
+| Feature | | Guide |
 |---|---|---|
-| In-game settings menu over the frozen game, with pages, previews and the title's own rows | Opt-in per game | [Settings menu](docs/SETTINGS_MENU.md) |
-| A Controls page in that menu: every key and controller button changed inside the game, whichever launcher started it | On with the settings menu | [Controls](docs/SETTINGS_MENU.md#controls-every-key-and-button-changed-in-the-game) |
-| "Report a problem": the player gets one zip that opens on your computer at the same moment | Opt-in per game | [Problem reports](docs/PROBLEM_REPORTS.md) |
-| RetroAchievements (casual mode) | Opt-in | [`snes_ra.h`](runner/src/achievements/snes_ra.h) |
-| Mouse in the game's menus, title panels, HUD layer and fonts | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md) |
-| The save-state panel asks before it loads a state or saves over one | Opt-in per game | [`snes_savestate_menu.h`](runner/src/snes_savestate_menu.h) (`snes_savestate_menu_set_confirm`) |
-| A cartridge clock that keeps real time through pauses and save states, and a menu tab to skip a game's waits | On, the tab opt-in per game | [Cartridge clock](docs/CART_CLOCK.md) |
-| Loading a save state keeps the saves made in the game | Opt-in per game | [Title UI hooks](docs/TITLE_UI_HOOKS.md#keeping-in-game-saves-when-a-state-is-loaded) |
-| A sound output that cannot be opened is tried again (on Android in other ways too), and the reason is on screen | On | [Audio output](docs/AUDIO_OUTPUT.md) |
-| A sound device that plays too slowly no longer slows the game | On | [Audio backpressure](docs/audio-producer-backpressure.md#a-device-that-plays-too-slowly) |
-| Capped turbo speed (`TurboSpeed`) | Opt-in | [Frame pacing](docs/FRAME_PACING.md) |
-| A speed-up the game asks for itself, such as faster battles | Opt-in per game | [Frame pacing](docs/FRAME_PACING.md#title-speed) |
-| Saves and settings kept outside the install folder (`--data-dir`) | Opt-in | [External launchers](docs/LAUNCHER_DESIGN.md#external-launchers---data-dir) |
+| First screen: choose and check the ROM, import and export the save | On | [Android app](docs/ANDROID_APP.md) |
+| Touch controls, hidden while a controller is connected | On | [Android app](docs/ANDROID_APP.md) |
+| In-game menu: display, controls, volume, save slots, game speed, FPS | On | [App menu](docs/APP_MENU.md) |
+| Enhancements tab, filled by the pack the player adds | Per game | [App menu](docs/APP_MENU.md) |
+| Corner map with a full map behind it | Per game | [Android app](docs/ANDROID_APP.md) |
+| A tab for the game's own options, such as experience or encounter rate | Per game | [New game guide](docs/NEW_GAME_GUIDE.md#3-make-it-better) |
 
-### For porting
+Needs Android 8 or newer.
+
+### Saves, clocks and playing together
+
+| Feature | | Guide |
+|---|---|---|
+| Save states in slots, by hotkey on a PC and in the menu on Android | On | [App menu](docs/APP_MENU.md) |
+| The battery save is written soon after the game saves | On | [`sram_autosave.h`](runner/src/desktop/sram_autosave.h) |
+| A cartridge clock that keeps real time, with a tab to skip a game's waits | On, the tab per game | [Cartridge clock](docs/CART_CLOCK.md) |
+| "Report a problem": the player sends one zip that opens at the same moment (F9 on a PC) | Per game | [Problem reports](docs/PROBLEM_REPORTS.md) |
+| Online play with delay sync, or rollback | Per game, rollback opt-in | [Netplay](docs/RECOMP_NET.md), [rollback](docs/ROLLBACK.md) |
+| Super Multitap, up to eight players | Opt-in | [Multitap](docs/MULTITAP.md) |
+| RetroAchievements, casual mode only | Per game: the port adds the sign-in | [`snes_ra.h`](runner/src/achievements/snes_ra.h) |
+
+Rollback and the multitap work but have not been through long play sessions.
+
+### Mods and changes
+
+| Feature | | Guide |
+|---|---|---|
+| `.snesmod` packages with options; they hold data only, never code | On, content per game | [Making mods](docs/MOD_AUTHORING.md), [format](docs/MOD_PACKAGES.md) |
+| Translations at run time, with the ROM left as it is | Per game | [Localization](docs/RUNTIME_LOCALIZATION.md) |
+| A routine replaced by your own C function | Per game | [`hle_func`](docs/HLE_FUNC.md) |
+| Hooks at an instruction, or a changed operand | Per game | [Hooks](docs/MOD_HOOK.md), [operands](docs/MOD_OPERAND.md) |
+
+### Tools for porting
 
 | Tool | What it does |
 |---|---|
-| [`tools/build_rom`](docs/BUILD_ROM.md) | One command from a ROM to a runnable native project |
-| [`tools/compile_list`](docs/COMPILE_LIST_SEEDING.md) | Fills the list of routines to compile from the ROM or a coverage capture; the [stack-idiom pass](docs/STACK_IDIOM_PASS.md) keeps unsafe ones interpreted |
-| [`tools/grow_native.py`](docs/GAME_PROJECT_SETUP.md) | Grows the compiled part of a port from runs of the game |
-| [`tools/gap_bracket.py`](docs/GAP_BRACKET.md) | Counts how much of the game's code is native, and why the rest is not |
-| [`--unpaced` headless gates](docs/HEADLESS_GATES.md) | Checks that took hours in minutes |
-| [Compiled-code oracle](docs/ORACLE.md) | Checks compiled code against the interpreter while the game runs |
-| [Per-function tester](docs/FUNC_DIFF.md) and [instruction fuzzer](docs/INSN_FUZZ.md) | Find recompiler and interpreter disagreements with a seed that repeats them |
-| [Marks](docs/PLAYTEST_MARKS.md) and `tools/replay.py` | One key keeps the moment something looks wrong, with the two minutes before it; the same buttons then play on the old and the new build and show what the fix changed. `tools/marks.py` keeps fixed bugs as checks |
+| [`tools/build_rom`](docs/BUILD_ROM.md) | One command from a ROM to a native project that runs |
+| [`tools/new_project`](tools/new_project/README.md) | Makes the project for a port you will maintain |
+| [`tools/new_android`](docs/ANDROID_APP.md) | Adds the Android app to it |
+| [`tools/compile_list`](docs/COMPILE_LIST_SEEDING.md), [`tools/grow_native.py`](docs/GAME_PROJECT_SETUP.md) | Find routines to compile, from the ROM or from play |
+| [`tools/gap_bracket.py`](docs/GAP_BRACKET.md) | How much of the game's code is native, and why the rest is not |
+| [`tools/playtest`](tools/playtest/README.md) | Plays by script and compares two builds picture by picture |
+| [Oracle](docs/ORACLE.md) | Checks compiled code against the interpreter while the game runs |
+| [Marks](docs/PLAYTEST_MARKS.md) and `tools/replay.py` | One key keeps the moment something looks wrong; the same buttons then prove the fix |
+| [Headless gates](docs/HEADLESS_GATES.md) | Long checks without a window, faster than real time |
+| [Function tester](docs/FUNC_DIFF.md), [instruction fuzzer](docs/INSN_FUZZ.md) | Find where compiled and interpreted code disagree |
 | [`tools/envvars.py`](docs/ENV_VARS.md) | Every environment variable the code reads |
 
-## Showcase
+## What it cannot do yet
 
-### Mega Man X: X and Zero, together
+- **It is not an emulator you drop a ROM into.** A new game needs its own setup, testing and
+  usually some glue code before it is a good port.
+- **There is no in-game menu on a PC.** Hotkeys and `config.ini` work there. The older menu,
+  save-state browser and rewind are left out; `-DSNESRECOMP_OLD_MENUS=ON` builds them again.
+- **Widescreen, art packs, rumble and maps are never automatic.** Each game has to say where
+  its map, sprites and sounds are.
+- **It is beta software.** Interfaces change, so game projects pin a commit.
 
-Play X1 with **simultaneous X/Zero co-op**, locally or online. Optional mods
-add playable Zero styles, a solo/co-op Boss Rush, and all sixteen X2/X3 boss
-weapons with charged attacks. Zero requires your own X3 USA ROM; imported
-weapons require the corresponding X2/X3 ROM. Extraction happens locally.
+## What this fork adds
 
-<p align="center">
-  <a href="https://github.com/mstan/MegaManXSNESRecomp"><img src="docs/assets/games/mega-man-x-coop.png" alt="X and Zero fight Thunder Slimer together, each with a separate health bar" width="720"></a>
-  <br><sub><b>Mega Man X — simultaneous co-op.</b> Both characters fight in the same stage.</sub>
-</p>
+Three layers, newest first. The guides above cover all of them.
 
-**Online play** uses the shared recomp-net lobby and rollback integration.
-Each player configures their local controller, joins the room, and uses the
-same compatible build, ROMs and mod selections. Mega Man X supports fixed
-16:9, 21:9 and 32:9 views online; its window-following Adaptive mode is for
-offline play. See the [X/Zero netplay guide](https://github.com/mstan/MegaManXSNESRecomp/blob/main/docs/netplay.md).
+| Where it was made | What it added |
+|---|---|
+| **This branch** (TanzAiheart) | The shared Android app, its menu and `new_android`; art packs for sprites, text, Mode 1 maps and Mode 7; Mode 7 on OpenGL ES 3; SPC7110 and RTC-4513 cartridges and the real-time clock; rumble; corner map; fast transitions; Android sound timing; the playtest and picture-side tools; fixes to frame timing |
+| **[rages4calm's fork](https://github.com/rages4calm/snesrecomp)** | Skipped wait loops and compiled resume; Native Pace; frame pacing and smooth motion; the SPC700 recompiler; `.slangp` and Android shaders; problem reports; marks and replay; the oracle, function tester and fuzzer; `build_rom` and `compile_list`; the RetroAchievements client; much of the widescreen guide |
+| **[The official project](https://github.com/RetroPortingToolKit/snesrecomp)** | The recompiler, analyzer and runner; the console and cartridge chips; netplay, mods, MSU-1, localization, HD Mode 7, the desktop host and the project scaffolder |
 
-### Adaptive widescreen: more of the game world
-
-Fit-to-window views expand the scene as the window changes shape. A complete
-integration extends background streaming, sprite visibility and HUD layout;
-it also handles scene edges and screens that need the original view. Games
-can offer fixed ultrawide presets alongside adaptive modes.
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/assets/games/super-mario-world-wide.png" alt="Super Mario World with extra level scenery in a widened view" width="100%"><br><sub><b>Super Mario World</b> — expanded terrain and anchored HUD.</sub></td>
-    <td width="50%"><img src="docs/assets/games/super-metroid-ultrawide.png" alt="Super Metroid landing site in ultrawide, with the HUD at the edges" width="100%"><br><sub><b>Super Metroid</b> — custom ultrawide composition.</sub></td>
-  </tr>
-  <tr>
-    <td><img src="docs/assets/games/f-zero-ultrawide.png" alt="F-Zero running BS F-Zero Deluxe Forest III in 21:9" width="100%"><br><sub><b>F-Zero</b> — BS Deluxe Forest III at 21:9; optional HD Mode 7 and MSU-1.</sub></td>
-    <td><img src="docs/assets/games/star-fox-enhanced.png" alt="Star Fox Corneria gameplay in enhanced 21:9 with the original Arwing" width="100%"><br><sub><b>Star Fox</b> — optional renderer adapted from <a href="https://github.com/kandowontu/Starfox-Enhanced">Starfox-Enhanced</a>.</sub></td>
-  </tr>
-</table>
-
-### Gundam Wing: Endless Duel in ten translated languages
-
-Runtime localization replaces the game's text and tile assets in memory;
-the game renders the translated menus and dialogue itself. The original
-Japanese ROM stays unchanged on disk.
-
-<p align="center">
-  <img src="docs/assets/games/gundam-spanish-korean.png" alt="The same completed Gundam Wing dialogue in Spanish and Korean" width="800">
-  <br><sub><b>Spanish and Korean.</b> Complete dialogue captured from the running game.</sub>
-</p>
-
-The localization mod offers **English, Spanish, French, Italian,
-Portuguese, Tagalog, Indonesian, Chinese, Korean and Thai**, alongside the
-original Japanese. **Thai is partial**: some surfaces still use English.
-Translation and glyph coverage have title-specific limits.
-
-<details>
-<summary><b>See the same dialogue in all ten translated languages</b></summary>
-
-<p align="center">
-  <img src="docs/assets/games/gundam-ten-translations.png" alt="Completed Endless Duel dialogue in English, Spanish, French, Italian, Portuguese, Tagalog, Indonesian, Chinese, Korean and Thai" width="800">
-</p>
-
-The Spanish panel uses a completed dialogue capture. The earlier PR contact
-sheet caught another line partway through its typewriter animation. See the
-[localization PR](https://github.com/TechnicallyComputers/GundamWingEndlessDuelSNESRecomp/pull/3),
-[Spanish repairs](https://github.com/TechnicallyComputers/GundamWingEndlessDuelSNESRecomp/pull/6)
-and [screenshot sources](docs/SHOWCASE_SOURCES.md).
-
-</details>
-
-## Games
-
-These are separate projects, with their own maintainers, supported ROMs and
-platforms. **A listed title is not a claim of full-game validation.** The
-summaries below were checked against public project documentation and release
-notes on **21 October 2026**. Follow each project's instructions; some downloads
-are ready-to-play applications, while others generate and build locally on
-first launch. No ROM is supplied by SNESRecomp.
-
-| Game | Project / downloads | Features and current scope |
-|---|---|---|
-| *Mega Man X* | [MegaManXSNESRecomp](https://github.com/mstan/MegaManXSNESRecomp) · [downloads](https://github.com/mstan/MegaManXSNESRecomp/releases) | X/Zero local and online co-op, rollback, adaptive/offline and fixed/online widescreen, Boss Rush, X2/X3 weapons. |
-| *Super Mario World* | [SuperMarioWorldRecomp](https://github.com/mstan/SuperMarioWorldRecomp) · [downloads](https://github.com/mstan/SuperMarioWorldRecomp/releases) | Adaptive widescreen with Fit to screen, MSU-1, character mods; native simultaneous co-op is experimental. |
-| *The Legend of Zelda: A Link to the Past* | [ZeldaAlttPSNESRecomp](https://github.com/mstan/ZeldaAlttPSNESRecomp) · [downloads](https://github.com/mstan/ZeldaAlttPSNESRecomp/releases) | Adaptive view and MSU-1; assisted dungeon/boss-room surveys extend beyond the early-game playtest. Full campaign not certified. |
-| *Super Metroid* | [SuperMetroidRecomp](https://github.com/mstan/SuperMetroidRecomp) · [downloads](https://github.com/mstan/SuperMetroidRecomp/releases) | Custom widescreen renderer with Fit/ultrawide, save states and rewind; precompiled desktop releases. |
-| *F-Zero* | [FZeroSNESRecomp](https://github.com/mstan/FZeroSNESRecomp) · [downloads](https://github.com/mstan/FZeroSNESRecomp/releases) | Fit/16:9/21:9/32:9, HD Mode 7, high-refresh presentation, BS F-Zero Deluxe, MSU-1, save states and rewind. |
-| *Mega Man X2* | [MegaManX2Recomp](https://github.com/mstan/MegaManX2Recomp) · [downloads](https://github.com/mstan/MegaManX2Recomp/releases) | Cx4 support and optional 16:9 with widened backgrounds, objects and HUD; stage-entry survey, wider gameplay validation ongoing. |
-| *Mega Man X3* | [MegamanX3SNESRecomp](https://github.com/mstan/MegamanX3SNESRecomp) · [downloads](https://github.com/mstan/MegamanX3SNESRecomp/releases) | Cx4 support, gameplay and optional 16:9; original stage loaders surveyed, full campaign validation ongoing. |
-| *Star Fox* | [StarFoxSNESRecomp](https://github.com/mstan/StarFoxSNESRecomp) · [downloads](https://github.com/mstan/StarFoxSNESRecomp/releases) | Development preview: optional Enhanced adaptive/ultrawide renderer and Arwing 64 mod. Single-player. |
-| *Super Mario RPG* | [SuperMarioRPGRecomp](https://github.com/mstan/SuperMarioRPGRecomp) · [downloads](https://github.com/mstan/SuperMarioRPGRecomp/releases) | SA-1 preview; optional adaptive custom field renderer. Attract/scene checks do not establish a full playthrough. |
-| *Gundam Wing: Endless Duel* | [GundamWingEndlessDuelSNESRecomp](https://github.com/TechnicallyComputers/GundamWingEndlessDuelSNESRecomp) · [downloads](https://github.com/TechnicallyComputers/GundamWingEndlessDuelSNESRecomp/releases) | Optional widescreen, ten runtime translations (Thai partial) and rollback-capable netplay; assisted story-through-credits validation. |
-| *SimCity / Urban Recomp* | [UrbanRecomp](https://github.com/blackerking/UrbanRecomp) · [downloads](https://github.com/blackerking/UrbanRecomp/releases) | Adaptive widescreen/Fit, language selection, save states and city/scenario tooling; Windows and Linux releases. |
-
-### Community game projects
-
-Independent projects may use their own framework branches and host designs.
-Their maintainers' status reports apply to those builds, rather than to
-every SNESRecomp revision. Projects with limited testing are included so
-contributors can find the work as well as the downloads.
-
-| Game | Project | Features and current scope |
-|---|---|---|
-| *ActRaiser* | [ar-recomp](https://github.com/DerrickGold/ar-recomp) · [downloads](https://github.com/DerrickGold/ar-recomp/releases) | Campaign completed by the maintainer; widescreen, optional 3D presentation, replacement media and language-pack Workshop. |
-| *A.S.P.: Air Strike Patrol* | [A.S.P._SNES_Recomp](https://github.com/SirL0LL0/A.S.P._SNES_Recomp) | Italian translation and native-code work; briefing, HQ and mission-one flight validation. |
-| *Demon’s Crest* | [DemonsCrestSNESRecomp](https://github.com/magnopaz/DemonsCrestSNESRecomp) | Adaptive widescreen, Mode 7 overworld, save states and rewind; full-game certification remains open. |
-| *Disney's Aladdin* | [AgrabahPort](https://github.com/testsenvergonha-sys/AgrabahPort) · [downloads](https://github.com/testsenvergonha-sys/AgrabahPort/releases) | Windows portable mode, setup host auto-compiler, CRT/aspect ratio settings, save states and rewind. |
-| *Donkey Kong Country* | [DKC1Recomp](https://github.com/elliotttate/DKC1Recomp) · [downloads](https://github.com/elliotttate/DKC1Recomp/releases) | Widescreen, controller/settings UI and save tools; platform-specific presentation and music options. |
-| *Donkey Kong Country 2* | [DKC2Recomp](https://github.com/elliotttate/DKC2Recomp) · [downloads](https://github.com/elliotttate/DKC2Recomp/releases) | Experimental widescreen; Windows simultaneous TEAM co-op and MSU-1. The older Mac build has a smaller feature set. |
-| *Donkey Kong Country 3* | [DKC3Recomp](https://github.com/elliotttate/DKC3Recomp) · [downloads](https://github.com/elliotttate/DKC3Recomp/releases) | Widened presentation and modern desktop hosts; optional macOS MSU-1. Full-game compatibility remains under test. |
-| *Doom* | [DoomSNESRecomp](https://github.com/Cacodemontube/DoomSNESRecomp) · [downloads](https://github.com/Cacodemontube/DoomSNESRecomp/releases) | Adaptive world rendering, higher internal resolutions, interpolated presentation and modern mouse controls. |
-| *EarthBound* | [EarthBoundRecomp](https://github.com/nickclyde/EarthBoundRecomp) | Early HiROM bring-up: intro, title and file select through the interpreter tier. |
-| *Final Fantasy V* | [FinalFantasyVSNESRecomp](https://github.com/brainWave4/FinalFantasyVSNESRecomp) · [downloads](https://github.com/brainWave4/FinalFantasyVSNESRecomp/releases) | Japanese-ROM port with launcher and a Linux AppImage; battle-character controller assignment. |
-| *Final Fantasy VI* | [FinalFantasyViSNESRecomp](https://github.com/tamcdonald42/FinalFantasyViSNESRecomp) | North American ROM bring-up: cold boot through the intro, the Narshe opening, field and main menu; battle and menu routes checked against a reference emulator. Source builds only at present. |
-| *Final Fight 3* | [Final-Fight-3-Recomp](https://github.com/omegakatana92/Final-Fight-3-Recomp) · [downloads](https://github.com/omegakatana92/Final-Fight-3-Recomp/releases) | Windows bring-up: launcher, graphics, audio and gameplay locally tested. |
-| *Go Go Ackman* | [gogoackman1recomp](https://github.com/catmidori/gogoackman1recomp) · [downloads](https://github.com/catmidori/gogoackman1recomp/releases) | Widescreen, English/Brazilian Portuguese translations, save states, rewind, shaders and rumble; MSU-1 is unverified. |
-| *Goof Troop* | [GoofTroopRecomp](https://github.com/willianpn01/GoofTroopRecomp) | Linux/Windows frontend, two local players, remapping and display filters; pre-publication review described by the maintainer. |
-| *Harvest Moon* | [HarvestMoonSNESRecomp](https://github.com/RodriLoy/HarvestMoonSNESRecomp) · [downloads](https://github.com/RodriLoy/HarvestMoonSNESRecomp/releases) | Beta: widescreen, expanded pause menu, calendar/map and quality-of-life mods; full three-year route unverified. |
-| *International Superstar Soccer Deluxe* | [issd-native](https://github.com/sergiomanzur/issd-native) · [downloads](https://github.com/sergiomanzur/issd-native/releases) | Beta builds, four local players, experimental widened camera, campaign recovery and stadium tools; netplay is planned. |
-| *Kirby Super Star* | [KirbySuperStarRecomp](https://github.com/josiahg2502-glitch/KirbySuperStarRecomp) · [downloads](https://github.com/josiahg2502-glitch/KirbySuperStarRecomp/releases) | Windows frontend with widescreen, bezel art, XInput profiles and isolated saves. |
-| *Lagoon* | [LagoonSNESRecomp](https://github.com/rages4calm/LagoonSNESRecomp) | Source project with custom scene rendering, experimental widescreen and escort/quality-of-life improvements. |
-| *The Lion King* | [TLKRecomp](https://github.com/kinduff/TLKRecomp) · [downloads](https://github.com/kinduff/TLKRecomp/releases) | Desktop releases, experimental adaptive widescreen, practice tools and replay/conformance evidence. |
-| *Lufia & the Fortress of Doom / Estpolis Denki* | [Estpolis-Recompendium](https://github.com/dothacktranslate/Estpolis-Recompendium) | Lufia I USA runtime, graphics, audio and input work; Japanese/regional and Lufia II integration are planned. |
-| *Lufia II: Rise of the Sinistrals* | [Lufia2SNESRecomp](https://github.com/Cellenseres/Lufia2SNESRecomp) | Gameplay, battles, audio and saves; widened presentation and SDL/OpenGL/Vulkan output. |
-| *The Magical Quest Starring Mickey Mouse* | [MagicalQuest-SNES-Recomp](https://github.com/RetroForgeBR/MagicalQuest-SNES-Recomp) · [downloads](https://github.com/RetroForgeBR/MagicalQuest-SNES-Recomp/releases) | Early desktop release; built and launched locally at original 4:3, further testing ongoing. |
-| *Mario Paint* | [mariopaint](https://github.com/sp00nznet/mariopaint) | Experimental interception-based port: native mouse, title/canvas/toolbars; drawing and secondary modes need broader checks. |
-| *Mario is Missing!* | [marioismissing](https://github.com/sp00nznet/marioismissing) | Compiled castle-loop prototype; this is not a completed geography adventure. |
-| *Mega Man 7* | [Mega-Man-7-Recomp](https://github.com/omegakatana92/Mega-Man-7-Recomp) · [downloads](https://github.com/omegakatana92/Mega-Man-7-Recomp/releases) | Windows release with ROM-verifying launcher and desktop video/audio/input; broader gameplay qualification ongoing. |
-| *Phalanx* | [phalanx](https://github.com/navjack/phalanx) | Apple Silicon source project with native gamepad integration, overlay and save-state tools. |
-| *Rock N’ Roll Racing* | [RockNRollRacingSNESRecomp](https://github.com/fulalas/RockNRollRacingSNESRecomp) · [downloads](https://github.com/fulalas/RockNRollRacingSNESRecomp/releases) | Fit/ultrawide racing, optional faster game logic and interpolation, shaders, rewind and MSU-1. |
-| *Star Ocean* | [StarOceanSNESRecomp](https://github.com/SupraBT/StarOceanSNESRecomp) | Early-game native port using title-specific S-DD1 work; generation and broader compatibility remain in development. |
-| *Strike Gunner S.T.G.* | [Strike-Gunner-STG-Recomp](https://github.com/SlippyGetBackHere/Strike-Gunner-STG-Recomp) · [downloads](https://github.com/SlippyGetBackHere/Strike-Gunner-STG-Recomp/releases) | Maintainer reports start-to-finish play; local two-player, replacement music and optional gameplay mods. No netplay. |
-| *Stunt Race FX* | [stuntrace](https://github.com/sp00nznet/stuntrace) | Early Super FX bring-up: Nintendo logo followed by a black screen; not currently playable. |
-| *Super Bomberman* | [BombermanRecomp](https://github.com/elliotttate/BombermanRecomp) · [downloads](https://github.com/elliotttate/BombermanRecomp/releases) | Windows recompilation with measured native-cadence frame pacing and gameplay checks. |
-| *Super Bomberman 5* | [SuperBomberman5SNESRecomp](https://github.com/MauricioSuporte/SuperBomberman5SNESRecomp) · [downloads](https://github.com/MauricioSuporte/SuperBomberman5SNESRecomp/releases) | Partial-recomp prototype with five-player Normal Game mods; campaign tested, physical five-controller qualification pending. No netplay/widescreen. |
-| *Super Castlevania IV* | [SuperCastlevaniaIvSNESRecomp](https://github.com/RasmusKarlsson/SuperCastlevaniaIvSNESRecomp) | Playable source project with optional 16:9, save states and rewind; wider Mode 7/boss coverage ongoing. |
-| *Super Castlevania IV (alternate project)* | [SuperCastlevaniaIVRC](https://github.com/B1gGiantB8by/SuperCastlevaniaIVRC) · [downloads](https://github.com/B1gGiantB8by/SuperCastlevaniaIVRC/releases) | Setup packs, Boss Rush, level select, local achievements and experimental MSU-1; ordinary releases keep widescreen disabled. |
-| *Super Dimension Fortress Macross: Scrambled Valkyrie* | [Super-Dimension-Fortress-Macross-Scrambled-Valkyrie-Recomp](https://github.com/omegakatana92/Super-Dimension-Fortress-Macross-Scrambled-Valkyrie-Recomp) · [downloads](https://github.com/omegakatana92/Super-Dimension-Fortress-Macross-Scrambled-Valkyrie-Recomp/releases) | Windows development project; local gameplay tests reported, fresh-clone reproduction not independently qualified. |
-| *Super Mario All-Stars* | [SuperMarioAllStarsRecomp](https://github.com/TanookiStudios/SuperMarioAllStarsRecomp) · [downloads](https://github.com/TanookiStudios/SuperMarioAllStarsRecomp/releases) | USA collection: four games, desktop releases, controller-friendly launcher and in-game menu. |
-| *Super Mario All-Stars (CollectionRecomp)* | [CollectionRecomp](https://github.com/SatellaGuyAlt/CollectionRecomp) · [downloads](https://github.com/SatellaGuyAlt/CollectionRecomp/releases) | Japanese collection prototype with launcher and experimental widescreen. |
-| *Super Mario Kart* | [SuperMarioKartRecomp](https://github.com/Zaxaerith/SuperMarioKartRecomp) | Source port with launcher and local racing/Battle mode. See also the independent projects below. |
-| *Super Tennis* | [SuperTennisRecomp](https://github.com/craigshaw/SuperTennisRecomp) | Windows/macOS source build, one/two local players, remapping and settings; complete matches tested. |
-| *Super Mario World 2: Yoshi’s Island* | [SuperMarioWorld2YoshisIslandRecomp](https://github.com/Zaxaerith/SuperMarioWorld2YoshisIslandRecomp) | Source project with desktop launcher, intro/title and stage gameplay; broad campaign validation not established. |
-| *Smash Tennis* | [Smash-Tennis-Restrung](https://github.com/dpanchekha/Smash-Tennis-Restrung) | Decompilation/network-play development project; no completed-playability claim. |
-| *Uniracers* | [uniracers-recomp](https://github.com/baldosa/uniracers-recomp) · [downloads](https://github.com/baldosa/uniracers-recomp/releases) | Native desktop/browser builds, two-player routes and browser online play; maintains a framework branch. |
-
-Other takes on existing titles include [Super Mario Kart / mk](https://github.com/sp00nznet/mk)
-(TCP lockstep multiplayer), [NeoSMK](https://github.com/crusader290/NeoSMK)
-(widescreen, full-screen solo races and optional 3D scenery), and
-[F-Zero Recomp](https://github.com/craigshaw/FZeroRecomp)
-(ultrawide and platform-native visual filters).
-
-Platform adaptations include [DKC on Apple TV](https://github.com/joeblack2k/DKCRecompTV),
-[DKC2 on Android](https://github.com/deivid22srk/DKC2-Android-Port),
-[DKC2 on Switch](https://github.com/1weell/DKC2Recomp-Switch),
-[Mega Man X on Switch](https://github.com/Thorhax/MegaManX-NX),
-[Mega Man X on Xbox](https://github.com/Team-Resurgent/MegaManX-X),
-[F-Zero on Vita](https://github.com/rameauv/FZeroRecomp-vita), and
-[Super Metroid on DS](https://github.com/linuxkafe/SuperMetroidDS).
-Consult those projects for their own setup and feature limits.
-
-### Additional development targets
-
-Work also exists on **BS F-Zero Grand Prix 2, Illusion of Gaia, Metal
-Warriors, Super Mario Kart and Yoshi’s Island** in companion development
-projects without public releases. These are separate from the public
-community projects above. A development target does not imply a downloadable
-or fully validated port.
-
-To add a project, send its public repository, supported ROM identity,
-implemented features and current testing limits. Keep planned features
-separate from available ones.
+This branch includes the official main branch up to commit `7ef57e08` (22 December 2026).
 
 ## ROM compatibility
 
-SNESRecomp is not a drop-in emulator: support in this table means that the
-analyzer and shared runner understand the cartridge mapping or enhancement
-chip. Each game still needs its own analysis configuration, integration, and
-validation before it becomes a playable native port. The companion game
-repositories are authoritative for supported ROM regions and revisions.
+"Supported" means the analyzer and the runner understand the cartridge. The game still needs
+its own port.
 
-| Cartridge mapping or chip | Status | Notes |
+| Cartridge or chip | Status | Notes |
 |---|---|---|
-| Standard LoROM and FastROM | **Supported** | ROM and battery-backed SRAM mapping are implemented. Headerless `.sfc` and copier-headered `.smc` images are accepted. |
-| Standard HiROM and FastROM | **Supported** | ROM and battery-backed SRAM mapping are implemented and detected automatically. |
-| Capcom Cx4 / CX4 | **Supported** | Instruction-level support for the chip used by *Mega Man X2* and *Mega Man X3*. Its internal data ROM is synthesized and does not require a separate firmware file. See [`runner/src/snes/CX4_NOTES.md`](runner/src/snes/CX4_NOTES.md). |
-| Nintendo Super FX / GSU | **Supported** | Instruction-level core and cartridge mapping are implemented. *Star Fox* is the current development validation target; other Super FX games have not yet been qualified individually. |
-| Nintendo DSP-1 / DSP-1B | **Supported** | Supported game: Super Mario Kart. Its canonical SHVC-1K1X windows, an instruction-level NEC uPD7725 core, and a firmware-free command model for the firmware-verified command set are implemented. Select `SNESRECOMP_DSP1_IMPL=LLE` (default, requires firmware) or `HLE` at build time; firmware presence never changes that choice. HLE stops loudly on an unverified command. See [DSP-1 builds and contract](docs/DSP1_IMPLEMENTATIONS.md). Prior backend evidence includes unit and differential command gates, a deterministic one-player race matching Snes9x WRAM/DSP behavior and framebuffer output within renderer rounding, and canonical 36,000-frame LLE/HLE attract qualifications. A title-gated Fast HiROM mapping supports converted development derivatives without broadening detection to other NEC DSP boards. |
-| Nintendo SA-1 | **Supported** | Supported game: Super Mario RPG. Instruction-level 65816 execution, ROM-bus arbitration, Super MMC banking, IRAM/BW-RAM and bitmap windows, CPU/SA-1 interrupt communication, timers, DMA/character conversion, arithmetic, and variable-bit reading are implemented. The focused hardware suite and the canonical US 18,000-frame attract-loop qualification pass without runtime, logic-activity, video-activity, or audio-activity failures. See [`runner/src/snes/SA1_NOTES.md`](runner/src/snes/SA1_NOTES.md). |
-| MSU-1 | **Supported, opt-in** | The extension's registers, data channel, and PCM audio are implemented, but a game must integrate an MSU-1 driver and pack selection. See [`docs/MSU1.md`](docs/MSU1.md). |
-| Plain ExHiROM | **Experimental** | Mode $25/$35, ROM or ROM+RAM, linear images up to 8 MiB. Synthetic fixtures cover both chip selects, high-bank calls, reset, tail mirroring and the standard SRAM window. Board-specific SRAM wiring and peripherals need separate qualification. |
-| Other custom mappings | **Not supported yet** | See the specific S-DD1 entry below for its ExLoROM board. |
-| Nintendo DSP-2, DSP-3, and DSP-4 | **Not supported yet** | These cartridge DSP firmwares use the same NEC family interface but need per-title board/firmware validation before being advertised. |
-| S-DD1 | **Experimental** | Cartridge register/MMC mapping and decompression hooks are present for Star Ocean validation. Treat as title-gated until provenance, savestate, and cross-title behavior are reviewed. |
-| SPC7110, with or without RTC-4513 | **Experimental** | Mapping, decompression, data port, arithmetic, battery RAM and the clock are implemented and match ares on synthetic images. *Tengai Makyou Zero* (Japan) passes its built-in chip check and has been played from the start to the Crane Nation; no game has been played through. Code in the bankable data ROM is interpreted. See [`runner/src/snes/SPC7110_NOTES.md`](runner/src/snes/SPC7110_NOTES.md). |
-| OBC-1, ST010, ST011, ST018, and S-RTC | **Not supported yet** | Their register windows and coprocessor behavior are not modeled. |
-| BS-X, Sufami Turbo, and Super Game Boy cartridge adapters | **Not supported yet** | Their special cartridge or subsystem behavior is outside the current mapper model. |
+| LoROM, HiROM, FastROM | **Supported** | With battery saves. `.sfc`, and `.smc` with a copier header. |
+| Cx4 | **Supported** | *Mega Man X2* and *X3*. No firmware file needed. [Notes](runner/src/snes/CX4_NOTES.md) |
+| Super FX / GSU | **Supported** | Tested with *Star Fox*; other games have not been checked one by one. |
+| DSP-1 / DSP-1B | **Supported** | *Super Mario Kart*. Builds use the firmware-free model unless you pass `-DSNESRECOMP_DSP1_IMPL=LLE`, which needs your own firmware dump. [Notes](docs/DSP1_IMPLEMENTATIONS.md) |
+| SA-1 | **Supported** | *Super Mario RPG*. [Notes](runner/src/snes/SA1_NOTES.md) |
+| MSU-1 | **Supported, per game** | [Notes](docs/MSU1.md) |
+| ExHiROM | **Experimental** | Up to 8 MiB; tested with made-up ROM images only. |
+| S-DD1 | **Experimental** | Made for *Star Ocean*. |
+| SPC7110, with or without RTC-4513 | **Experimental** | *Tengai Makyou Zero* has been played from the start to the Crane Nation, not to the end. [Notes](runner/src/snes/SPC7110_NOTES.md) |
+| DSP-2, DSP-3, DSP-4, OBC-1, ST010, ST011, ST018, S-RTC | **Not supported** | |
+| BS-X, Sufami Turbo, Super Game Boy | **Not supported** | |
 
-Chips and mapping schemes not listed as supported should be assumed
-unsupported. Some unsupported cartridges may get far enough through header
-detection to load as a plain LoROM or HiROM image, but their unmodeled register
-windows will still prevent correct execution.
-
-## What it is
-
-SNESRecomp turns a ROM into a recompilation project:
-
-1. The analyzer discovers code, follows control flow, tracks the 65816 M/X
-   width state, and resolves direct and indirect dispatch where it can.
-2. The emitter translates discovered 65816 functions into portable C.
-3. A normal C compiler builds that output together with the shared runner and
-   game-specific integration code.
-4. At runtime, unresolved or dynamically reached code can fall through to the
-   interpreter tier instead of becoming a correctness hole.
-
-This is a hybrid low-level design. The original game logic remains the source
-of truth: recompiled CPU code drives modeled SNES hardware at the same
-register boundaries a cartridge uses. Game projects can add narrowly scoped
-high-level helpers or presentation enhancements, but the low-level path stays
-available for validation.
-
-SNESRecomp is a **framework**, not a collection of ROMs. It does not include
-copyrighted game data, and a generated project is only the starting point for
-a playable port. A new title still needs accurate function boundaries,
-indirect-dispatch configuration, validation, and a host application.
-
-## Widescreen and Adaptive View
-
-View width and pixel shape are separate settings. The shared desktop policy
-supports 4:3 CRT presentation, 8:7 square pixels and a square frame. Games
-integrate their own widened view; the default authentic view remains available.
-
-<table>
-  <tr>
-    <td width="32%"><img src="docs/assets/games/alttp-standard.png" alt="A Link to the Past at its original view width" width="100%"><br><sub><b>Original view</b></sub></td>
-    <td width="68%"><img src="docs/assets/games/alttp-adaptive.png" alt="The same A Link to the Past scene showing additional scenery with Adaptive View" width="100%"><br><sub><b>Adaptive View</b></sub></td>
-  </tr>
-</table>
-
-The [widescreen integration checklist](docs/WIDESCREEN_PATTERNS.md) covers
-backgrounds, object windows, sprites, HUD and scene boundaries. Optional
-[HD Mode 7](docs/HD_MODE7.md) improves background sampling in supported
-renderers independently of view width.
-
-## Mods
-
-Want to make a mod by hand? Start with
-[the mod-authoring guide](docs/MOD_AUTHORING.md), including a first plugin,
-packaging, installation, and testing. Existing ROM-hack features should be reimplemented as mods against
-the stock ROM; recompiling patched ROMs is deprecated.
-
-SNESRecomp supports opt-in, versioned `.snesmod` packages. A package is an
-installation, update, provenance, and trust boundary; it may expose multiple
-independently toggleable features and typed options in the launcher.
-
-Packages contain data only—never DLLs or arbitrary native code. Native behavior
-is owned by the game, statically linked into its executable, and registered
-under stable plugin IDs. Before launch, the runtime verifies the selected stock
-ROM, resolves enabled features, rejects missing or conflicting plugins, and
-then activates the trusted game-side implementations.
-
-The system is off by default at the framework level, so a game must explicitly
-enable and integrate it. Mega Man X uses this path for its built-in
-true-widescreen feature. See
-[`docs/MOD_PACKAGES.md`](docs/MOD_PACKAGES.md) for the package format and trust
-model.
-
-Runtime localization uses the same data-only mod boundary for language-gated
-ROM, RAM, and VRAM patches. See
-[`docs/RUNTIME_LOCALIZATION.md`](docs/RUNTIME_LOCALIZATION.md).
-
-## MSU-1 audio
-
-The shared runner implements the MSU-1 registers, data channel, and 44.1 kHz
-stereo PCM streaming mixed over the S-DSP output. SMW and ALttP integrate this
-with their launchers: select a compatible music-pack folder and keep using a
-verified stock ROM.
-
-Their MSU-1 drivers are compiled into the executable from a temporary,
-locally-patched analysis image during regeneration. The user's stock ROM is
-not modified. With no pack selected, the games retain their authentic SPC
-soundtracks.
-
-The chip is inert by default for projects that do not integrate it. Developers
-can also point `SNESRECOMP_MSU1` at a pack directory or base prefix directly.
-See [`docs/MSU1.md`](docs/MSU1.md) for the register model, pack resolution, and
-game-integration details.
+Treat anything not in this table as unsupported, even if it starts.
 
 ## Getting started
 
-**Creating a new port?** Follow [Your first SNESRecomp port](docs/GETTING_STARTED.md).
-It walks through one Windows setup, ROM verification, scaffolding, generation,
-building and the first game-specific investigation. No AI is required.
+You need Git, Python 3.11 or newer, CMake, Ninja, a C and C++ compiler (Clang or GCC; the
+shared build commands use MinGW on Windows) and Rust 1.85 or newer. SDL3 can be downloaded
+by the build.
 
-For an existing title, use its pinned dependencies and regeneration script;
-do not scaffold over its repository. Developers can then use these references
-as needed:
+```sh
+git clone --recurse-submodules https://github.com/TanzAiheart/SnesRecompi.git
+cd SnesRecompi
+python3 tools/new_project/probe_rom.py game.sfc      # what is on this cartridge?
+tools/build_rom/build_rom.sh --rom game.sfc          # try it: a native build in ./work-game
+```
 
-- [Project setup and porting](docs/GAME_PROJECT_SETUP.md).
-- [Scaffolder options and other host platforms](tools/new_project/README.md).
-- [Released CLI](https://github.com/RetroPortingToolKit/snesrecomp/releases)
-  and [headless code-generation SDK](docs/LOCAL_CODEGEN_SDK.md).
-- [SDL3 default and SDL2 compatibility builds](docs/SDL_BACKENDS.md).
-- [Environment variable reference](docs/ENV_VARS.md), generated from the code.
-- [Writing mods](docs/MOD_AUTHORING.md) and [content-variant internals](docs/CONTENT_VARIANTS.md).
+`build_rom.sh` needs Clang and the SDL3 development files. It is for trying a ROM. For a port you want to keep:
 
-A content variant is a title-integrated program/content selection with
-explicit compatibility and save rules. It does not turn an arbitrary patched
-ROM into a supported port. Start with one verified stock revision.
+1. [Your first port](docs/GETTING_STARTED.md): make the project.
+2. [Project setup](docs/GAME_PROJECT_SETUP.md) and [building and packaging](docs/TITLE_BUILD.md).
+3. [From ROM to a finished app](docs/NEW_GAME_GUIDE.md): the order that worked, with a check for each step.
+4. [The Android app](docs/ANDROID_APP.md).
+
+Also useful: [environment variables](docs/ENV_VARS.md), [SDL backends](docs/SDL_BACKENDS.md),
+[code generation without a window](docs/LOCAL_CODEGEN_SDK.md).
+
+## Games
+
+Games live in their own repositories. The official project keeps
+[a list of them](https://github.com/RetroPortingToolKit/snesrecomp#games), with downloads.
+Those ports use their own version of the framework, so they do not have everything on this page.
 
 ## Architecture
 
-| Path | Purpose |
+| Path | What is in it |
 |---|---|
-| `recompiler/` | Python reference analyzer and authoritative C emitter. |
-| `recompiler-rs/` | Production native whole-program analyzer; preserves the Python manifest/emitter boundary while accelerating analysis. |
-| `runner/` | Shared CPU state, memory map, hardware model, interpreter tier, launcher helpers, diagnostics, and enhancement hooks. |
-| `tests/` | Analyzer, decoder, interpreter, runtime-dispatch, launcher, and PPU tests. |
-| `fuzz/` | Differential fuzzing over synthetic 65816 programs. |
-| `tools/` | Generation, validation, trace-diff, and release tooling, including the `snesref` reference frontend. |
+| `recompiler/` | The reference analyzer and the C emitter (Python) |
+| `recompiler-rs/` | The native analyzer (Rust) |
+| `runner/` | CPU state, memory, hardware, interpreter, desktop and Android host |
+| `android/` | The shared Android app (Java) |
+| `tools/` | Project setup, generation, building, testing and debugging |
+| `cosim/`, `fuzz/`, `tests/` | Comparison runs, fuzzers and tests |
+| `lib/`, `external/`, `third_party/` | Other projects this one uses: see [Credits](#credits) |
 
-Useful technical references:
-
-- [`docs/FRAME_MODEL_HOSTS.md`](docs/FRAME_MODEL_HOSTS.md) - integration notes
-  for hosts that drive their own frame or beam loop.
-
-- [`docs/MULTI_TIER.md`](docs/MULTI_TIER.md) — static and interpreted execution
-  tiers.
-- [`docs/LLE_FIRST_ANALYSIS.md`](docs/LLE_FIRST_ANALYSIS.md) — analysis policy
-  and the low-level correctness floor.
-- [`docs/HLE_FUNC.md`](docs/HLE_FUNC.md) — replacing a recompiled routine
-  with a C function (`hle_func`) and the helper's stack, flag and timing
-  contract.
-- [`docs/TRIPWIRES.md`](docs/TRIPWIRES.md) — runtime checks for M/X state,
-  dispatch, and control-flow failures.
-- [`docs/LAUNCHER_DESIGN.md`](docs/LAUNCHER_DESIGN.md) — shared launcher
-  integration.
-- [`docs/HOST_OVERLAY_EXTRACTION.md`](docs/HOST_OVERLAY_EXTRACTION.md) —
-  extracting PPU layers for host-side composition.
+How it works inside: [native and interpreted code](docs/MULTI_TIER.md),
+[analysis rules](docs/LLE_FIRST_ANALYSIS.md), [frame loops](docs/FRAME_MODEL_HOSTS.md),
+[runtime checks](docs/TRIPWIRES.md), [launcher](docs/LAUNCHER_DESIGN.md),
+[drawing layers on the host](docs/HOST_OVERLAY_EXTRACTION.md).
 
 ## Reference debugging
 
@@ -522,87 +296,71 @@ servers at deterministic checkpoints, and stops at the first full-state
 divergence. Run the A-vs-A, B-vs-B, fault-injection, and hash-audit gates in
 [`docs/COSIM.md`](docs/COSIM.md) before trusting an A-vs-B result.
 
-## Status
-
-SNESRecomp is **beta software**. Multiple game projects use the shared
-framework for native desktop releases and substantial enhancements. APIs,
-generated-code conventions and integration points can still change, so game
-projects pin framework revisions. Per-game maturity varies; the [Games](#games)
-table and each project's current release notes describe its own scope.
-
-The current direction is to move recurring fixes into the framework, retain
-an exact low-level fallback for uncertain code, and keep authentic output as
-the regression baseline for every optional enhancement.
-
-Current integration and development guides live under `docs/`. Historical
-accuracy and game bring-up measurements are grouped under `docs/validation/`;
-their dated status labels do not replace the current support table above.
-Version history is available in [Releases](https://github.com/RetroPortingToolKit/snesrecomp/releases).
-
 ## Contributing
 
-Bug reports and framework improvements are welcome. For a game-specific issue,
-open it in that game's repository and include the ROM revision, platform,
-configuration, reproduction steps, and a screenshot or save state when useful.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Put a game's own addresses and behaviour in its own
+repository, and what any game could use here. Never add ROMs, saves, game art, firmware
+or signing keys.
 
-When bringing up a new game, keep game-specific addresses and behavior in its
-companion repository. Reusable CPU, mapper, coprocessor, diagnostics, launcher,
-and presentation mechanisms belong here.
+## Credits
 
-## Acknowledgements
+This engine exists because of other people's work. Full notices and licence texts are in
+[THIRD_PARTY_ATTRIBUTION.md](THIRD_PARTY_ATTRIBUTION.md).
 
-SNESRecomp did not start from scratch. Its runtime and tooling stand on prior
-reverse-engineering and emulation work:
+### The engine
 
-- **[snesrev](https://github.com/snesrev)** (`snesrev/zelda3`,
-  `snesrev/smw`) — the C runner and surrounding ecosystem were heavily based
-  on the snesrev reverse-engineered ports. The model of recompiling or porting
-  CPU code to C, modeling the surrounding silicon, and validating against a
-  reference emulator comes from that work. Runtime utilities, ROM verification,
-  function-boundary conventions, and the default input layout were also
-  adapted from it.
-- The C SNES hardware core under
-  [`runner/src/snes/`](runner/src/snes/) derives from
-  **[LakeSnes](https://github.com/elzo-d/LakeSnes)** by elzo-d, as vendored by
-  snesrev, with individual algorithms credited inline to **snes9x**.
-- **[IsoFrieze/SMWDisX](https://github.com/IsoFrieze/SMWDisX)** — the Super
-  Mario World disassembly used as the symbol and RAM-map basis and as a
-  conformance reference. SMWDisX in turn credits mikeyk's original 2013
-  disassembly and loveemu's SPC700 work.
+- **[Matthew Stanley (mstan)](https://github.com/mstan)** created SNESRecomp and is its main author
+  and copyright holder, now with the
+  **[RetroPortingToolKit](https://github.com/RetroPortingToolKit)** team.
+- **[rages4calm](https://github.com/rages4calm)** made the fork this branch is built on.
+- **Alex Vanderveen ([TechnicallyComputers](https://github.com/TechnicallyComputers))** is the
+  second-largest author of the official project and a copyright holder of its presentation core.
+- **[TanzAiheart](https://github.com/TanzAiheart)** maintains this branch.
+- **Everyone else in the commit history:** TimeLincoln, r-bin, pogoflow, FS, Jr, Txema León, CJ,
+  Sergio Manzur, Cellenseres, danilo-chrystian-3, John Wade Dickson III, Nicktendonick,
+  Carl Prewitt Jr., Tom McDonald, navjack, nesdeq, tamcdonald42, ArthurReboulSalze, Craig Shaw,
+  David C, LunarLaurus, Mauricio, Michael Pentz, Sparda, SupraBT and testsenvergonha-sys.
+- **Colin Curtin ([perplexes](https://github.com/perplexes/snesrecomp))** wrote the Rust decoder the native
+  analyzer started from.
+- **[Derrick Gold](https://github.com/DerrickGold/ar-recomp)** wrote the layer extraction this engine uses,
+  and the Go port that showed how much faster a compiled analyzer is.
+
+Much of the code, on this branch most of it, was written with AI coding tools, mainly Claude.
+The commit history says where.
+
+### What it is built on
+
+| Project | Used for | Licence |
+|---|---|---|
+| [snesrev](https://github.com/snesrev) (zelda3, smw) | The C runner, the widescreen PPU, configuration and input | MIT |
+| [LakeSnes](https://github.com/angelo-wf/lakesnes) by angelo_wf (elzo_d) | The console's hardware core and the 65816 interpreter | MIT |
+| [ares](https://github.com/ares-emulator/ares) by the ares team, Near and others | Cx4, DSP-1, SA-1, Super FX, SPC7110 and RTC-4513. Its SPC7110 decompressor is by neviksti and talarubi | ISC |
+| Andreas Naive's S-DD1 research, through bsnes-plus and [StarOceanSNESRecomp](https://github.com/SupraBT/StarOceanSNESRecomp) | S-DD1 decompression | Public domain |
+| [psxrecomp](https://github.com/mstan/psxrecomp) and [gba-recomp](https://github.com/JRickey/gba-recomp) | Screen colours, on-screen messages, the save-state panel | PolyForm Noncommercial; MIT or Apache-2.0 |
+| [SMWDisX](https://github.com/IsoFrieze/SMWDisX) by IsoFrieze, after mikeyk and loveemu | Names and facts about *Super Mario World*, as a reference. No code | No licence given |
+| [recomp-net](https://github.com/RetroPortingToolKit/recomp-net), [rbengine](https://github.com/RetroPortingToolKit/rbengine) and the shared recomp cores | Netplay, rollback, sound delivery, input, mods, saves, presentation | MIT; some parts noted in each |
+| [SDL](https://github.com/libsdl-org/SDL) | Window, input and sound | zlib |
+| [rcheevos](https://github.com/RetroAchievements/rcheevos) | RetroAchievements | MIT |
+| [librashader](https://github.com/SnowflakePowered/librashader) | `.slangp` shaders. Only its headers are here | MIT headers, MPL-2.0 library |
+| [stb_image](https://github.com/nothings/stb), [glLoadGen](https://github.com/Alfonse/glLoadGen), [Lua](https://www.lua.org/) | Loading images, loading OpenGL, optional scripting | MIT or public domain, MIT, MIT |
+
+**Shaders:** Sharp Shimmerless by zadpos (public domain), CRT Easymode by EasyMode (GPL) and
+CRT GDV Mini Ultra Trinitron by guest(r) with work by DariusG (GPL 2 or later).
+
+Checking a fix with the report itself is an idea from [Triforge](https://github.com/Lejiww/Triforge) by Lejiww.
 
 ## License
 
-For this project's code covered by the [PolyForm Noncommercial License](LICENSE),
-[PERMISSIONS.md](PERMISSIONS.md) grants standing permission for voluntary
-donations, sponsorships, and advertising revenue, including support for broader
-development initiatives. Payment must not buy access to the software, games
-built with it, or their updates, features, or game content, including early access.
+The engine's original code is under the [PolyForm Noncommercial License 1.0.0](LICENSE),
+Copyright © 2026 Matthew Stanley. In short: **no commercial use.** [PERMISSIONS.md](PERMISSIONS.md) also
+allows voluntary donations, sponsorships and advertising, as long as paying never buys access.
+For a commercial licence, ask him at <https://1379.tech>.
 
-Matthew Stanley has authority from the relevant copyright holders to grant
-these permissions for the project's PolyForm-covered code. Third-party
-components and code explicitly licensed under other terms retain those terms.
+The projects under [What it is built on](#what-it-is-built-on) keep their own licences.
 
-SNESRecomp's original code is licensed under the
-[PolyForm Noncommercial License 1.0.0](LICENSE). Copyright © 2026 Matthew
-Stanley; commercial licensing inquiries go to him at <https://1379.tech>.
-Third-party components retain their own licenses as documented in
-[Acknowledgements](#acknowledgements) and
-[`THIRD_PARTY_ATTRIBUTION.md`](THIRD_PARTY_ATTRIBUTION.md). The `snesref` tool
-loads a separately supplied libretro emulator core at runtime; no emulator core
-source or binary is vendored or released by this repository.
+**If you give a build to anyone,** put [LICENSE](LICENSE), [PERMISSIONS.md](PERMISSIONS.md) and
+[THIRD_PARTY_ATTRIBUTION.md](THIRD_PARTY_ATTRIBUTION.md) in it: it contains code whose licences ask for that.
+The shaders' licence text is in their folder and has to stay there.
 
-**If you distribute a build:** the runner statically links code whose licenses
-require the notice to travel with binaries — snesrev's zelda3/smw ports and
-LakeSnes (MIT) and the ares-derived coprocessor cores (ISC). Ship
-[`THIRD_PARTY_ATTRIBUTION.md`](THIRD_PARTY_ATTRIBUTION.md) with any package
-that contains the runner; it carries every required notice text.
-
----
-
-<p align="center">
-  <sub><b>R.A.I.D. — Retro AI Development</b> · a Discord for AI-assisted retro reverse-engineering, decomp &amp; recomp</sub>
-</p>
-
-<p align="center">
-  <a href="https://discord.gg/Ad9BwSzctP"><img src=".github/raid-discord.png" alt="Join the Retro AI Development (R.A.I.D.) Discord" width="200"></a>
-</p>
+Super Nintendo, Super Famicom and the games named here belong to their owners. This project
+is not connected with or approved by Nintendo or any game's publisher.

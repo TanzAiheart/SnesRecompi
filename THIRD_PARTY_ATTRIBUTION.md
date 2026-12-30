@@ -6,6 +6,20 @@ SNESRecomp's original code is licensed under the PolyForm Noncommercial
 License 1.0.0 in [`LICENSE`](LICENSE). The notices below describe the licenses
 that continue to apply to identified third-party material.
 
+## Where this repository comes from
+
+SnesRecompi is a modified version of SNESRecomp. It keeps the commit history, so
+every change still names its author.
+
+- Original project: https://github.com/RetroPortingToolKit/snesrecomp,
+  Copyright (c) 2026 Matthew Stanley, with contributions from the people in the
+  commit history. PolyForm Noncommercial 1.0.0, with the additional permissions
+  in [`PERMISSIONS.md`](PERMISSIONS.md).
+- Fork it is based on: https://github.com/rages4calm/snesrecomp, by rages4calm.
+- Changes on top: TanzAiheart. The README lists what each of the three added.
+
+The licence is the same for all three. Nobody above endorses this version.
+
 ## snesrev — zelda3 / smw reverse-engineered ports
 
 The C runner is substantially based on snesrev's reverse-engineered ports. The
@@ -94,7 +108,7 @@ SOFTWARE.
 A game executable built on this framework statically links third-party code
 whose licenses require the notice to be reproduced in binary redistributions:
 snesrev/zelda3 and snesrev/smw (MIT), LakeSnes (MIT), and the ares-derived
-Cx4, DSP-1, and SA-1 coprocessor cores (ISC). **Ship this file with any
+Cx4, DSP-1, SA-1, Super FX, SPC7110 and RTC-4513 cores (ISC). **Ship this file with any
 package that contains the runner.** It carries every required notice text, and
 it is the one file to update when a new dependency lands. The framework's own
 `snesrecomp` CLI package already stages `LICENSE` and this file
@@ -114,6 +128,33 @@ release packaging lives in the game repositories and must do the same.
   encoding, and for host audio delivery (resampling to the device rate, the
   delivery ring, drift servo, startup gate and stall concealment). PPU
   rendering, S-DSP synthesis, MSU-1 and mod audio mixing stay in snesrecomp.
+
+## Other submodules
+
+Each is a separate repository with its own `LICENSE`, pinned as a Git submodule.
+
+| Path | License |
+|---|---|
+| `lib/recomp-net` (netplay) | MIT, Copyright (c) 2026 recomp-net contributors |
+| `lib/retcomm-rbengine` (rollback) | MIT, Copyright (c) 2026 retcomm-rbengine contributors; its `third_party/minicoro` has its own notice |
+| `external/shared-cores/recomp-input-core`, `recomp-mod-core`, `recomp-persistence-core`, `recomp-diagnostics-core`, `recomp-compression-core` | MIT, Copyright (c) 2026 Matthew Stanley; donor notices are in each core's `LICENSES/` or `licenses/` where it has one |
+
+## Dependencies the build downloads
+
+Not stored in this repository. A build that contains them has to carry their
+notices.
+
+- SDL2 or SDL3 (window, input, sound): zlib license, https://github.com/libsdl-org/SDL
+- recomp-ui (the optional desktop launcher, a submodule of the game project):
+  see the notices in https://github.com/RetroPortingToolKit/recomp-ui
+- Lua 5.4 (only with `SNESRECOMP_ENABLE_LUA=ON`): MIT, https://www.lua.org/
+- Android builds, pinned in `tools/new_android/template/sources.json`: SDL3,
+  zlib, libpng, libxml2, giflib, RapidJSON and libarchive, each under the license
+  in its own source archive.
+
+`tools/new_android/template/` contains the Gradle wrapper (`gradlew`,
+`gradlew.bat`, `gradle-wrapper.jar`), Apache License 2.0,
+https://github.com/gradle/gradle. It is a build tool and is not part of an APK.
 
 ## IsoFrieze/SMWDisX — Super Mario World disassembly reference
 
@@ -191,6 +232,39 @@ The C color-science lineage derives from JRickey/gba-recomp revision
 Apache-2.0. PSXRecomp's C adaptation and screen-model parameters are licensed
 under PolyForm Noncommercial 1.0.0. Exact provenance, local adaptations, and
 complete license texts are under `third_party/psxrecomp_color_lut/`.
+
+## PSXRecomp host overlay and save-state panel
+
+`runner/src/snes_osd.{c,h}` (on-screen messages) and
+`runner/src/snes_savestate_menu.{c,h}` were ported from `runtime/src/host_osd.c`
+and `runtime/src/psx_savestate_menu.c` of https://github.com/mstan/psxrecomp,
+by Matthew Stanley, under PolyForm Noncommercial 1.0.0. The text is in
+[`LICENSE`](LICENSE).
+
+## font8x8 — overlay letters
+
+The 8x8 letters in `runner/src/snes_osd.c`, `runner/src/snes_overlay_draw.c` and
+`runner/src/snes_overlay_font_latin1.h` are the public-domain `font8x8_basic`
+set by Daniel Hepper (https://github.com/dhepper/font8x8). The accented letters
+were composed from it by `tools/gen_ovl_latin1_font.py`.
+
+## ActRaiser fork — host overlay extraction
+
+The PPU's host overlay extraction (`docs/HOST_OVERLAY_EXTRACTION.md`) was ported
+from Derrick Gold's SNESRecomp fork, `DerrickGold/snesrecomp` commit `c6ad43a`.
+
+## Picture shaders
+
+`runner/assets/shaders/_passes/` holds three unmodified shader programs. They
+are separate works that the player picks at run time, and keep their licences:
+
+- `sharp-shimmerless.glsl`: zadpos, public domain.
+- `crt-easymode.glsl`: EasyMode, GPL.
+- `crt-gdv-mini-ultra.glsl`: Copyright (C) 2017-2018 guest(r), with work by
+  DariusG, GPL version 2 or later.
+
+The GPL text is `runner/assets/shaders/_licenses/GPL-2.0.txt`. Ship that folder
+with the shaders.
 
 ## Native analyzer performance inspiration
 
@@ -338,12 +412,13 @@ project does not redistribute it. `dsp1_load_firmware()` searches
 Both ares-style firmware layout and common word-reversed `.bin` dumps are
 accepted.
 
-When no firmware is available, the independently derived
-`runner/src/snes/dsp1_hle.{c,h}` command model handles the firmware-verified
+Builds select one implementation (`SNESRECOMP_DSP1_IMPL`). The default is `HLE`,
+the independently derived `runner/src/snes/dsp1_hle.{c,h}` command model, which
+needs no firmware. It handles the firmware-verified
 SMK command set (`00`, `02`, `04`, `08`, `0a`, `0c`, `10`, `18`, `20`, and
 `80`), including stateful projection command `06` and original-revision
-distance command `28`. The runtime keeps LLE as the preferred backend and
-stops without fabricating output if HLE encounters an unverified command.
+distance command `28`, and stops without fabricating output at an unverified
+command.
 
 ## ares — Nintendo SA-1 coprocessor
 
@@ -371,6 +446,19 @@ MIT-licensed LakeSnes-derived `interp816` core.
 - ares' debugger, serialization framework, and scheduler were replaced with
   the runner's saveload and observability interfaces.
 - No title-specific address, command shortcut, or firmware data is present.
+
+## ares — Nintendo Super FX / GSU coprocessor
+
+`runner/src/snes/superfx.{c,h}` is an instruction-level model of the Super FX
+whose instruction, pixel and cache behavior was adapted from **ares**, which is
+ISC-licensed.
+
+- Upstream: https://github.com/ares-emulator/ares
+- Reference revision: `449b93716fb162632de2fd43bf2eba2064fa43f2`
+- License: ISC (see the ares license text above)
+
+It is a C model on the runner's cart bus and master-clock scheduler. No ares
+framework code is included.
 
 ## ares — SPC7110 and Epson RTC-4513
 
@@ -436,30 +524,6 @@ rather than bsnes' MMIO-hook and C++ component model.
 license.** Earlier revisions of this notice flagged the file as needing review
 before it could be treated as redistributable framework code; that review is
 the paragraph above, and it came back clean.
-
-### Derivation / modifications
-
-- Wired the chip through `Cart` as `CART_SDD1`, including reset, saveload, and
-  cart read/write dispatch.
-- Added S-DD1 MMC resolution for `$C0-$FF` ROM windows and the `$4800-$4807`
-  CPU-visible register window.
-- Added DMA-register spying and per-channel decompressed byte feeding so S-DD1
-  transfers can populate PPU destinations through the existing DMA engine.
-
-## S-DD1 decompression implementation
-
-`runner/src/snes/sdd1.{c,h}` was extracted from the StarOceanSNESRecomp vendored
-runner copy and adapted into the shared runner cartridge/DMA layer.
-
-- Immediate source: https://github.com/SupraBT/StarOceanSNESRecomp
-- Declared source lineage in that file: bsnes-plus / Andreas Naive S-DD1
-  decompression research
-- Additional public lineage: Snes9x S-DD1 decompressor by Brad Jorsch, with
-  research by Andreas Naive and John Weidman
-- License status: review required before treating this as generally
-  redistributable framework code. The known public lineage includes
-  non-commercial and GPL-family emulator code, so downstream distribution must
-  satisfy the applicable original license terms.
 
 ### Derivation / modifications
 

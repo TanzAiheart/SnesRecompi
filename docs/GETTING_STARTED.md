@@ -60,7 +60,7 @@ $env:TEMP = 'D:\SNESDev\Temp'
 $env:TMP = $env:TEMP
 $env:CARGO_HOME = 'D:\SNESDev\Cargo'
 Set-Location D:\SNESDev
-git clone --recurse-submodules https://github.com/RetroPortingToolKit/snesrecomp.git
+git clone --recurse-submodules https://github.com/TanzAiheart/SnesRecompi.git snesrecomp
 Set-Location snesrecomp
 python tools/new_project/probe_rom.py 'D:\ROMs\My Game.sfc'
 ```

@@ -1,8 +1,8 @@
 # DSP-1 builds and caller contract
 
-The DSP-1 implementation is fixed when building. `SNESRECOMP_DSP1_IMPL=LLE`
-is the default; `SNESRECOMP_DSP1_IMPL=HLE` selects the existing firmware-free
-command model. Use distinct build directories. Both expose the same `dsp1.h`
+The DSP-1 implementation is fixed when building. `SNESRECOMP_DSP1_IMPL=HLE`,
+the firmware-free command model, is the default in CMake builds;
+`SNESRECOMP_DSP1_IMPL=LLE` selects the instruction-level core. Use distinct build directories. Both expose the same `dsp1.h`
 host interface and canonical Super Mario Kart cartridge windows.
 
 ```text
