@@ -235,6 +235,7 @@ static void OpenOneGamepad(int i);
 static void OpenOneJoystick(int i);
 static void GamepadsBackgrounded(void);
 static void GamepadsForegrounded(void);
+static void AudioRetrySoon(void);
 static void GamepadsRestoreSeats(void);
 static void UnseatRawJoystick(GamepadInfo *gi);
 static bool SeatHeldForOtherPad(int seat, uint32 joystick_id);
@@ -922,6 +923,8 @@ static bool FramePacingLockAllowed(void) {
 /* The timer paces for a while, or for good, when waiting for the display
  * made the game run slow. */
 static SnesHostAlignedFallback g_aligned_fallback;
+/* The same for vsync on a display faster than the game (FastDisplayVsync). */
+static SnesHostAlignedFallback g_fast_vsync_fallback;
 /* Vsync-aligned decoupled presentation (presentation_vsync hook,
  * docs/SMOOTH_MOTION.md): swap interval 1, one present per refresh, alpha
  * for the predicted scanout. Only in paced real-time play on a presenter
@@ -1211,20 +1214,32 @@ static void UpdateFramePacingLock(double now) {
  * late-swap-tearing ("adaptive" in the launcher -- sync above the refresh,
  * immediate below, so a dropped frame tears instead of halving the rate).
  * A decoupled presentation or an explicitly disabled frame delay paces
- * elsewhere and must not also wait on the driver. A lockstep game also uses
- * its own timer when the display does not match the simulation rate: waiting
- * on both clocks can otherwise stretch a game frame across two refreshes.
+ * elsewhere and must not also wait on the driver. On a display faster than
+ * the game the timer paces a lockstep game and vsync only prevents tearing
+ * (FastDisplayVsync); on a slower one vsync would slow the game, so it is off.
  * Keep the saved Off/On/Adaptive choice for a matching display, unless
  * presents settled at two refreshes each (g_vsync_fallback): then the timer
  * paces for a while instead of the game running at half speed.
  * A refresh lock (FramePacing = lock) asks for its N refreshes per frame.
  * Vsync-aligned decoupled presentation presents once per refresh. */
+/* Not for a variable-refresh display (FramePacing = vrr), which wants each
+ * frame the moment it is due, nor where nothing watches the game's speed. */
+static bool FastDisplayVsync(double refresh) {
+  return g_config.vsync != kSnesVSync_Off && FramePacingMode() != kSnesFramePacing_Vrr &&
+         !g_netplay_session && !g_present_unseen &&
+         g_config.output_method != kOutputMethod_SDLSoftware &&
+         snes_host_vsync_fast_display(refresh, g_simulation_hz) &&
+         !(g_fast_vsync_fallback.until > 0);
+}
 static int VSyncInterval(void) {
   if (PresentationAligned()) return 1;
   if (PresentationDecoupled() || g_config.disable_frame_delay || g_turbo || g_unpaced) return 0;
   if (g_lock_refreshes) return (int)g_lock_refreshes;
   double refresh = DisplayRefresh();
-  if (refresh > 0 && !snes_host_vsync_near_rate(refresh, g_simulation_hz)) return 0;
+  /* Adaptive too: every frame comes later than the refresh before it here, so
+   * interval -1 would tear every time. */
+  if (refresh > 0 && !snes_host_vsync_near_rate(refresh, g_simulation_hz))
+    return FastDisplayVsync(refresh) ? 1 : 0;
   if (g_vsync_fallback.until > 0) return 0;
   switch (g_config.vsync) {
     case kSnesVSync_Off:      return 0;
@@ -1353,7 +1368,7 @@ int snesrecomp_get_vsync(void)
     return (int)g_config.vsync;
 }
 
-/* Vsync-aligned presentation: end a hold that is over, and give the display a
+/* Waiting for the display: end a hold that is over, and give the display a
  * fresh chance when it changed (another rate, fullscreen or windowed). */
 static void UpdateAlignedFallback(double now) {
     static double refresh;
@@ -1365,8 +1380,10 @@ static void UpdateAlignedFallback(double now) {
         refresh = hz;
         fullscreen = full;
         snes_host_aligned_fallback_reset(&g_aligned_fallback);
+        snes_host_aligned_fallback_reset(&g_fast_vsync_fallback);
     }
     snes_host_aligned_fallback_update(&g_aligned_fallback, now);
+    snes_host_aligned_fallback_update(&g_fast_vsync_fallback, now);
 }
 
 /* Once per game frame. `aligned`: the display paced it. */
@@ -1402,7 +1419,7 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
     }
     if (g_vsync_fallback.until > 0 && !snes_host_vsync_fallback_update(&g_vsync_fallback, now))
         host_report_breadcrumb("frame pacing: vsync back on after %.0f s off", g_vsync_fallback.backoff);
-    if (g_game->presentation_vsync) UpdateAlignedFallback(now);
+    UpdateAlignedFallback(now);
     UpdateFramePacingLock(now);
     ApplyPresentHardSync();
     ReportFrameDelay();
@@ -1424,6 +1441,10 @@ static void SyncPresentationVSync(bool capture_mode, bool *last_turbo,
     int interval = VSyncInterval();
     if (!turbo_changed && interval == *last_interval)
         return;
+    if (interval == 1 && !g_lock_refreshes && !PresentationAligned() &&
+        snes_host_vsync_fast_display(DisplayRefresh(), g_simulation_hz))
+        host_report_breadcrumb("frame pacing: vsync against tearing, the timer paces the game "
+                               "(display reports %.3f Hz)", DisplayRefreshPrecise());
     *last_interval = interval;
 #if !defined(__ANDROID__) && !SNESRECOMP_SDL_GLES2_ONLY
     snesrecomp_opengl_set_vsync(interval);
@@ -1469,7 +1490,20 @@ static void NoteFramePacingPresent(double now, double periods) {
     if (!(periods >= 1)) periods = 1;
     if (!g_lock_refreshes) {
         /* Vsync on a near-60 Hz display (the saved On/Adaptive choice). */
-        if (PresentationAligned() || VSyncInterval() == 0) return;
+        if (PresentationAligned() || VSyncInterval() == 0) {
+            snes_host_aligned_fallback_idle(&g_fast_vsync_fallback);
+            return;
+        }
+        if (snes_host_vsync_fast_display(DisplayRefresh(), g_simulation_hz)) {
+            if (snes_host_aligned_fallback_note(&g_fast_vsync_fallback, now,
+                                                periods / g_simulation_hz))
+                host_report_breadcrumb("frame pacing: the game ran at %.1f frames a second with "
+                    "vsync (want %.1f, display reports %.3f Hz); vsync off %s",
+                    g_fast_vsync_fallback.speed * g_simulation_hz, g_simulation_hz,
+                    DisplayRefreshPrecise(), isfinite(g_fast_vsync_fallback.until)
+                        ? "for 30 s" : "until the display changes");
+            return;
+        }
         double refresh = DisplayRefreshPrecise();
         double period = refresh > 1 ? 1.0 / refresh : 1.0 / g_simulation_hz;
         if (snes_host_vsync_fallback_note(&g_vsync_fallback, now, period * periods))
@@ -3630,6 +3664,7 @@ static bool HandleDeviceEvent(const SDL_Event *event) {
     return false;
   case SDL_APP_DIDENTERFOREGROUND:
     GamepadsForegrounded();
+    AudioRetrySoon();
     return false;
 #if SNESRECOMP_SDL3
   case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -6303,6 +6338,10 @@ static _Thread_local uint32_t g_audio_stalled_read;
  * frozen, and only host streams are mixed. Protected by g_audio_mutex. */
 static bool g_audio_host_only;
 static unsigned g_audio_host_only_blocks;  /* blocks mixed so; same mutex */
+/* How fast the device really plays; g_audio_mutex. A slow one must not set
+ * the game's speed (host_clock.h). */
+static SnesHostAudioDevice g_audio_clock = { .hold = true };
+static uint32_t g_audio_held_ms;   /* the game waited for the device, producer thread */
 /* 128 ms of natives queued for the device (DSP FIFO plus delivery bridge). */
 #define HOST_AUDIO_HIGH_WATER 4096u
 #if SNESRECOMP_SDL3
@@ -6341,7 +6380,9 @@ static void HostWaitForAudioProducer(void) {
     RtlApuLock();
     uint32_t queued = RtlAudioQueuedNatives();
     uint32_t read = g_snes->apu->dsp->sampleRead;
+    const bool hold = g_audio_clock.hold;
     RtlApuUnlock();
+    if (!hold) return;   /* the ring drops what a too slow device cannot play */
     if (queued <= HOST_AUDIO_HIGH_WATER) {
       g_audio_consumer_stalled = false;
       return;
@@ -6359,7 +6400,9 @@ static void HostWaitForAudioProducer(void) {
     FrameTiming *timing = g_frame_timing_thread_owner;
     const double wait_start = timing ? MonotonicSeconds() : 0;
 #endif
+    const uint32_t held = (uint32_t)SDL_GetTicks();
     SDL_Delay(1);
+    g_audio_held_ms += (uint32_t)SDL_GetTicks() - held;
 #if SNESRECOMP_PRIVATE_REVIEW
     if (timing) {
       timing->audio_producer_wait += MonotonicSeconds() - wait_start;
@@ -6383,6 +6426,11 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
   SDL_memset(stream + (size_t)frames * 2 * sizeof(int16), 0,
              (size_t)len - (size_t)frames * 2 * sizeof(int16));
   RtlApuLock();
+  const bool held = g_audio_clock.hold;
+  const bool resample = snes_host_audio_device_note(&g_audio_clock, MonotonicSeconds(), frames);
+  if (resample) RtlSetAudioOutputRate((int)(g_audio_clock.nominal * g_audio_clock.speed + 0.5));
+  const SnesHostAudioDevice clock = g_audio_clock;
+  const uint32_t queued = resample || held != clock.hold ? RtlAudioQueuedNatives() : 0;
   if (g_audio_host_only) {
     /* The guest is frozen: leave its ring and the delivery bridge untouched. */
     ++g_audio_host_only_blocks;
@@ -6396,6 +6444,17 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
                            (uint32_t)(frames * 32040.0 / RtlAudioOutputRate()));
   }
   RtlApuUnlock();
+  if (resample)
+    host_report_breadcrumb("audio: the device plays at %.1f%% of its %.0f Hz, sound resampled "
+                           "to %.1f%% (queue %u)", clock.measured * 100, clock.nominal,
+                           clock.speed * 100, queued);
+  else if (held && !clock.hold) {
+    static unsigned told;   /* audio thread only; an unsteady device can do this often */
+    if (told++ < 5)
+      host_report_breadcrumb("audio: the device plays at %.1f%% of its %.0f Hz, the game no "
+                             "longer waits for it (queue %u)", clock.measured * 100,
+                             clock.nominal, queued);
+  }
   const int volume = g_sdl_audio_mixer_volume;
   if (volume < SNESRECOMP_SDL_MIX_MAXVOLUME) {
     for (int i = 0; i < frames * 2; ++i)
@@ -6436,12 +6495,6 @@ static bool InitSdl(Uint32 flags) {
   return snesrecomp_sdl_init(flags & ~(Uint32)SDL_INIT_AUDIO);
 }
 
-/* From here on it is as if EnableAudio were 0, for this run only. */
-static void PlayWithoutSound(void) {
-  host_report_breadcrumb("audio device open FAILED, playing without sound: %s", SDL_GetError());
-  snes_osd_push("No sound: no audio device could be opened", 8000);
-}
-
 static void SetAudioPaused(bool paused) {
 #if SNESRECOMP_SDL3
   if (g_audio_stream) {
@@ -6451,6 +6504,149 @@ static void SetAudioPaused(bool paused) {
 #else
   if (g_audio_device) SDL_PauseAudioDevice(g_audio_device, paused);
 #endif
+}
+
+/* ── Opening the audio output ──
+ * A phone can refuse its output for a while (something else holds it) or only
+ * the way it was asked for, so one failure is not the end: other ways to open
+ * it are tried at once, all of them again after a few seconds, and again when
+ * the app comes back to the front. Until one works it is as if EnableAudio
+ * were 0. SDL's reason is shown: a phone player has no log to read. */
+#ifndef SNESRECOMP_AUDIO_FALLBACKS
+#if defined(__ANDROID__) && SNESRECOMP_SDL3
+#define SNESRECOMP_AUDIO_FALLBACKS 1
+#else
+#define SNESRECOMP_AUDIO_FALLBACKS 0
+#endif
+#endif
+static int g_audio_output_rate;       /* 0 without a device */
+static double g_audio_retry_at;       /* 0: no retry is due */
+static unsigned g_audio_retries;
+static char g_audio_reason[128];      /* why the ordinary way failed */
+
+static bool AudioOpenOnce(const char *how) {
+  SDL_AudioSpec want = { 0 }, have;
+  want.freq = g_config.audio_freq;
+  want.format = AUDIO_S16;
+  want.channels = 2;
+#if SNESRECOMP_SDL3 && defined(__ANDROID__)
+  /* Android only gives its short, low-latency path to a stream at the
+   * device's own rate, 48000 Hz on practically every phone. Asked for the
+   * S-DSP's rate, SDL opens 44100 Hz, which Android resamples once more on
+   * the long path. The bridge converts straight to 48000 instead, and
+   * 10 ms blocks (SDL's default here is 20) halve SDL's own three buffers. */
+  want.freq = 48000;
+  SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "480");
+#endif
+  SDL_ClearError();
+  /* SDL starts without audio when that part of it fails (InitSdl). */
+  if ((SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) || snesrecomp_sdl_init(SDL_INIT_AUDIO)) {
+#if SNESRECOMP_SDL3
+    /* SDL3 has no `samples`/`callback` in SDL_AudioSpec: the device is opened
+     * as a stream and the callback is supplied separately. */
+    have = want;
+    g_audio_stream = SDL_OpenAudioDeviceStream(
+        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, AudioStreamCallback, NULL);
+    if (g_audio_stream) {
+      g_audio_device = SDL_GetAudioStreamDevice(g_audio_stream);
+      SDL_GetAudioStreamFormat(g_audio_stream, &have, NULL);
+    }
+#else
+    want.samples = g_config.audio_samples;
+    want.callback = &AudioCallback;
+    g_audio_device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+#endif
+  }
+  if (g_audio_device == 0) {
+    const char *why = SDL_GetError();
+    if (!g_audio_reason[0])
+      snprintf(g_audio_reason, sizeof(g_audio_reason), "%s", why && why[0] ? why : "unknown");
+    host_report_breadcrumb("audio device open FAILED (%s, driver %s): %s", how,
+        SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none", why);
+    return false;
+  }
+  RtlAudioSetProducerWait(HostWaitForAudioProducer);
+  /* The SPC's native rate is 32040 Hz (1.024 MHz / 32), not 32000.
+   * recomp-audio-core converts onto the device rate and cannot infer it. */
+  RtlSetAudioOutputRate(have.freq);
+  RtlApuLock();
+  snes_host_audio_device_reset(&g_audio_clock, have.freq);
+  /* What the game played while there was no device is long past. */
+  if (g_audio_retries && g_snes && g_snes->apu) dsp_trimSamples(g_snes->apu->dsp, 0);
+  RtlApuUnlock();
+  g_audio_output_rate = have.freq;
+  /* Music packs: a slow disk must not hold up the callback or the game.
+   * Capture mode has no device and keeps its repeatable reads. */
+  if (!msu1_set_background_reads(true))
+    host_report_breadcrumb("MSU-1: no reader thread, tracks are read in the callback");
+  host_report_breadcrumb(
+      "audio device opened (%s, driver %s): freq=%d (want %d) ch=%d samples=%d delivery=recomp-audio-core",
+      how, SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "none",
+      have.freq, want.freq, have.channels,
+#if SNESRECOMP_SDL3
+      g_config.audio_samples
+#else
+      have.samples
+#endif
+      );
+  return true;
+}
+
+static bool AudioOpen(void) {
+  g_audio_reason[0] = 0;
+  if (AudioOpenOnce("as usual")) return true;
+#if SNESRECOMP_AUDIO_FALLBACKS
+  SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, "0");
+  if (AudioOpenOnce("without low latency")) return true;
+  SDL_ResetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO);
+  if (SDL_GetHint(SDL_HINT_AUDIO_DRIVER)) return false;   /* the driver was chosen */
+  char failed[32];
+  snprintf(failed, sizeof(failed), "%s",
+           SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "");
+  for (int i = 0; i < SDL_GetNumAudioDrivers(); ++i) {
+    const char *name = SDL_GetAudioDriver(i);
+    if (!name || !strcmp(name, failed) || !strcmp(name, "dummy") || !strcmp(name, "disk"))
+      continue;
+    if (SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, name);
+    if (AudioOpenOnce("another driver")) return true;
+  }
+  /* The next try starts from SDL's own choice again. */
+  SDL_ResetHint(SDL_HINT_AUDIO_DRIVER);
+  if (SDL_WasInit(SDL_INIT_AUDIO) & SDL_INIT_AUDIO) SDL_QuitSubSystem(SDL_INIT_AUDIO);
+#endif
+  return false;
+}
+
+static void AudioOpenAtStart(void) {
+  if (AudioOpen()) return;
+  char text[64];
+  snprintf(text, sizeof(text), "No sound: %s", g_audio_reason);
+  snes_osd_push(text, 8000);
+  host_report_breadcrumb("playing without sound, trying again in 3 s");
+  g_audio_retry_at = MonotonicSeconds() + 3;
+}
+
+/* The app is in front again: whatever held the output may have let go. */
+static void AudioRetrySoon(void) {
+  if (g_audio_retries || g_audio_retry_at > 0) {
+    if (!g_audio_device) g_audio_retry_at = MonotonicSeconds() + 0.5;
+  }
+}
+
+/* Main loop, between frames. After 3, 10 and 30 s it waits for the app to come
+ * back to the front. True when a device was opened just now (still paused). */
+static bool AudioRetry(void) {
+  if (!(g_audio_retry_at > 0) || MonotonicSeconds() < g_audio_retry_at) return false;
+  static const double after[] = { 10, 30 };
+  g_audio_retry_at = 0;
+  const unsigned n = g_audio_retries++;
+  if (AudioOpen()) {
+    snes_osd_push("Sound is on", 3000);
+    return true;
+  }
+  if (n < sizeof(after) / sizeof(after[0])) g_audio_retry_at = MonotonicSeconds() + after[n];
+  return false;
 }
 
 /* Host-only audio over a frozen guest (settings_menu_audio). On: run the
@@ -9270,14 +9466,13 @@ error_reading:;
     }
   }
 
-  int audio_output_rate = 0;
   if (capture_mode) {
     /* No audio device: the mixer is pulled once per simulated frame instead,
      * so the capture is deterministic, unpaced and sample-aligned. */
     RtlSetAudioOutputRate(HeadlessCapture_AudioRate());
-    audio_output_rate = HeadlessCapture_AudioRate();
+    g_audio_output_rate = HeadlessCapture_AudioRate();
     host_report_breadcrumb("capture mode: audio mixed per frame at %d Hz",
-                           audio_output_rate);
+                           g_audio_output_rate);
     snes_osd_set_clock(CaptureOsdClockUs);
   } else if (g_config.enable_audio) {
     /* Enumerate output devices into the breadcrumb ring: which device
@@ -9300,56 +9495,7 @@ error_reading:;
                                SDL_GetAudioDeviceName(i, 0));
 #endif
     }
-    SDL_AudioSpec want = { 0 }, have;
-    want.freq = g_config.audio_freq;
-    want.format = AUDIO_S16;
-    want.channels = 2;
-#if SNESRECOMP_SDL3 && defined(__ANDROID__)
-    /* Android only gives its short, low-latency path to a stream at the
-     * device's own rate, 48000 Hz on practically every phone. Asked for the
-     * S-DSP's rate, SDL opens 44100 Hz, which Android resamples once more on
-     * the long path. The bridge converts straight to 48000 instead, and
-     * 10 ms blocks (SDL's default here is 20) halve SDL's own three buffers. */
-    want.freq = 48000;
-    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "480");
-#endif
-#if SNESRECOMP_SDL3
-    /* SDL3 has no `samples`/`callback` in SDL_AudioSpec: the device is opened
-     * as a stream and the callback is supplied separately. */
-    have = want;
-    g_audio_stream = SDL_OpenAudioDeviceStream(
-        SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &want, AudioStreamCallback, NULL);
-    if (g_audio_stream) {
-      g_audio_device = SDL_GetAudioStreamDevice(g_audio_stream);
-      SDL_GetAudioStreamFormat(g_audio_stream, &have, NULL);
-    }
-#else
-    want.samples = g_config.audio_samples;
-    want.callback = &AudioCallback;
-    g_audio_device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
-#endif
-    if (g_audio_device == 0) {
-      PlayWithoutSound();
-    } else {
-      RtlAudioSetProducerWait(HostWaitForAudioProducer);
-      /* The SPC's native rate is 32040 Hz (1.024 MHz / 32), not 32000.
-       * recomp-audio-core converts onto the device rate and cannot infer it. */
-      RtlSetAudioOutputRate(have.freq);
-      audio_output_rate = have.freq;
-      /* Music packs: a slow disk must not hold up the callback or the game.
-       * Capture mode has no device and keeps its repeatable reads. */
-      if (!msu1_set_background_reads(true))
-        host_report_breadcrumb("MSU-1: no reader thread, tracks are read in the callback");
-      host_report_breadcrumb(
-          "audio device opened: freq=%d (want %d) ch=%d samples=%d delivery=recomp-audio-core",
-          have.freq, want.freq, have.channels,
-#if SNESRECOMP_SDL3
-          g_config.audio_samples
-#else
-          have.samples
-#endif
-          );
-    }
+    AudioOpenAtStart();
   } else {
     host_report_breadcrumb("audio disabled in config");
   }
@@ -9778,6 +9924,10 @@ error_reading:;
       audiopaused = pause_audio;
       SetAudioPaused(audiopaused);
     }
+    if (AudioRetry()) {
+      SetAudioPaused(audiopaused);
+      g_reset_clock = true;
+    }
     SyncPresentationVSync(capture_mode, &last_turbo, &last_turbo_present,
         &last_vsync_interval, &next_vsync_check);
 
@@ -9896,7 +10046,7 @@ error_reading:;
             profile_start = ProfileStart();
             SnesDesktopHostFrameStats st = {
               .frame = frameCtr, .run_seconds = MonotonicSeconds() - run_start,
-              .audio_output_rate = audio_output_rate,
+              .audio_output_rate = g_audio_output_rate,
             };
             HostAfterRunFrame(game, &st);
             ProfileEnd(kProfileGameHook, profile_start);
@@ -10058,6 +10208,7 @@ error_reading:;
       if (load_frame >= 0 && (long)frameCtr == load_frame) {
         fprintf(stderr, "[overlay_selftest] loading the state saved earlier, at frame %ld\n",
                 load_frame);
+        snes_savestate_menu_set_confirm(0);   /* one press per action */
         (void)snes_savestate_menu_poll_open(SNES_PAD_SELECT | SNES_PAD_R);
         if (snes_savestate_menu_is_open()) {
           uint32_t t = SDL_GetTicks();
@@ -10090,6 +10241,7 @@ error_reading:;
       if (selftest_frame >= 0 && (long)frameCtr == selftest_frame) {
         fprintf(stderr, "[overlay_selftest] opening save-state browser at frame %ld\n",
                 selftest_frame);
+        snes_savestate_menu_set_confirm(0);   /* one press per action */
         (void)snes_savestate_menu_poll_open(SNES_PAD_SELECT | SNES_PAD_R);
         if (!snes_savestate_menu_is_open()) {
           fprintf(stderr, "[overlay_selftest] FAILED: gesture did not open it\n");
@@ -10279,7 +10431,7 @@ error_reading:;
         .frame = frameCtr,
         .run_seconds = now - run_start,
         .guest_seconds = now - guest_start,
-        .audio_output_rate = audio_output_rate,
+        .audio_output_rate = g_audio_output_rate,
       };
       HostAfterRunFrame(game, &st);
       ProfileEnd(kProfileGameHook, profile_start);
@@ -10301,10 +10453,19 @@ error_reading:;
       static uint64_t last_underruns;
       AudioTraceStats audio;
       audio_trace_get_stats(&audio);
-      host_report_breadcrumb("heartbeat: frame=%u underruns=%llu (+%llu)", frameCtr,
+      /* Beside them: the device's real speed (0: not measured) and how long
+       * the game waited for it since the last line. */
+      static uint32_t last_held;
+      RtlApuLock();
+      const double device_speed = g_audio_clock.measured;
+      RtlApuUnlock();
+      host_report_breadcrumb("heartbeat: frame=%u underruns=%llu (+%llu) audio-device=%.1f%% "
+                             "audio-wait=%ums", frameCtr,
                              (unsigned long long)audio.output_underflows,
-                             (unsigned long long)(audio.output_underflows - last_underruns));
+                             (unsigned long long)(audio.output_underflows - last_underruns),
+                             device_speed * 100, g_audio_held_ms - last_held);
       last_underruns = audio.output_underflows;
+      last_held = g_audio_held_ms;
     }
     if (g_turbo && !prepare_frame) {
       double now = MonotonicSeconds();
@@ -10361,6 +10522,10 @@ error_reading:;
     } else if (paced_realtime && !stalled) {
       bool keep_debt = game->keep_pacing_debt && game->keep_pacing_debt();
       if (keep_debt) snes_host_frame_delay_idle(&g_frame_delay);
+      else if (!paced_custom && !g_lock_refreshes && VSyncInterval() == 1 &&
+               snes_host_vsync_fast_display(DisplayRefresh(), g_simulation_hz))
+        keep_debt = snes_host_vsync_keep_schedule(&video_clock, MonotonicSeconds(),
+                                                  RtlLastFramePeriods());
       /* Keep the timer on the delay's vblank grid, ready to take over. */
       if (g_frame_delay.target > 0)
         video_clock.next_simulation = g_frame_delay.target -
@@ -11178,9 +11343,15 @@ static bool ReopenAudioDevice(const char *output) {
   }
   if (!g_audio_stream) {
     host_report_breadcrumb("audio device reopen for %s FAILED: %s", output, SDL_GetError());
+    g_audio_retries = 0;
+    g_audio_retry_at = MonotonicSeconds() + 1;   /* AudioRetry tries the other ways too */
     return false;
   }
   g_audio_device = SDL_GetAudioStreamDevice(g_audio_stream);
+  RtlApuLock();
+  RtlSetAudioOutputRate(spec.freq);
+  snes_host_audio_device_reset(&g_audio_clock, spec.freq);   /* another device, another speed */
+  RtlApuUnlock();
   ResetAudioTimeline();
   if (!paused) SDL_ResumeAudioStreamDevice(g_audio_stream);
   host_report_breadcrumb("audio device reopened for %s", output);

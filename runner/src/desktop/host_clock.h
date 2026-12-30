@@ -174,6 +174,15 @@ double snes_host_pacing_backoff(double previous, double held_for);
 #define SNES_HOST_VSYNC_NEAR_HZ 1.5
 bool snes_host_vsync_near_rate(double refresh_hz, double simulation_hz);
 
+/* A display faster than that: vsync only keeps the picture whole, the timer
+ * still paces the game. A present may then return late by up to a refresh, so
+ * the frame that follows starts late; its schedule must stay where it was, or
+ * the game loses that time. True while `now` (the frame ran, its present has
+ * not) is less than a period behind; a longer hitch is dropped as usual. */
+bool snes_host_vsync_fast_display(double refresh_hz, double simulation_hz);
+bool snes_host_vsync_keep_schedule(const SnesHostClock *c, double now,
+                                   double elapsed_periods);
+
 typedef struct SnesHostVsyncFallback {
   SnesHostLockMonitor monitor;
   double until;        /* vsync off until then; 0: not in force */
@@ -317,6 +326,38 @@ bool snes_host_aligned_fallback_update(SnesHostAlignedFallback *f, double now);
 bool snes_host_aligned_fallback_note(SnesHostAlignedFallback *f, double now,
                                      double expected_period);
 
+
+/* The speed an audio device really plays at. The game may not run further
+ * ahead than the sound queue allows, so a device that takes frames slower than
+ * the rate it was opened at would slow the whole game to its own speed. This
+ * compares the frames the device asks for with the wall clock, in back-to-back
+ * windows (a device asks in blocks, so one window can be a block short and the
+ * next a block over). `hold` says whether the game may still be held for the
+ * queue: no, from the first window under MIN_SPEED. After WINDOWS windows in a
+ * row that agree, `speed` changes and the caller resamples the sound to
+ * nominal * speed. A device that is too fast only starves the queue, which
+ * delivery handles, so speed never exceeds 1. */
+#define SNES_HOST_AUDIO_DEVICE_WINDOW 2.0
+#define SNES_HOST_AUDIO_DEVICE_WINDOWS 3
+#define SNES_HOST_AUDIO_DEVICE_SLACK 0.01
+#define SNES_HOST_AUDIO_DEVICE_AGREE 0.02
+#define SNES_HOST_AUDIO_DEVICE_MIN_SPEED 0.97
+#define SNES_HOST_AUDIO_DEVICE_SLOWEST 0.25
+typedef struct SnesHostAudioDevice {
+  double nominal;              /* the rate the device was opened at, Hz */
+  double speed;                /* in use for resampling, 1 = nominal */
+  double measured;             /* of the last full window, 0 none yet */
+  bool hold;
+  double window_at, last_at;   /* 0: no window is open */
+  double frames;               /* asked for since window_at */
+  double sum;                  /* of the windows that agree so far */
+  int run;                     /* how many; negative when slower than `speed` */
+} SnesHostAudioDevice;
+void snes_host_audio_device_reset(SnesHostAudioDevice *d, double nominal);
+/* The device asked for `frames` at `now`. A gap over 0.25 s and four blocks (a
+ * paused device) starts the measurement over. Returns true when `speed`
+ * changed. */
+bool snes_host_audio_device_note(SnesHostAudioDevice *d, double now, int frames);
 
 /* ---- Automatic frame delay ([General] AutoFrameDelay) ---------------------
  *

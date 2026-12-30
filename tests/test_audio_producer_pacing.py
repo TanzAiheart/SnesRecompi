@@ -46,6 +46,8 @@ static _Thread_local bool g_audio_producer_active;
 static _Thread_local bool g_audio_consumer_stalled;
 static _Thread_local uint32_t g_audio_stalled_read;
 static uint64_t g_audio_callback_count;
+static struct { bool hold; } g_audio_clock = { true };
+static uint32_t g_audio_held_ms;
 static bool g_audio_fast_forward, g_rtl_speculative_frame;
 static void (*g_audio_producer_wait)(void);
 static _Thread_local bool g_audio_producer_wait_active;
@@ -103,6 +105,11 @@ int main(void) {
   consume = true; dsp.sampleRead = 32;
   RtlApuLock(); RtlApuUnlock();
   assert(delays == 340 && dsp.sampleRead == 2912 && !locked);
+  /* A device measured as too slow does not hold the game, even while it
+   * keeps consuming. */
+  dsp.sampleRead = 0; g_audio_clock.hold = false;
+  RtlApuLock(); RtlApuUnlock(); assert(delays == 340 && !locked);
+  g_audio_clock.hold = true; assert(g_audio_held_ms == 91 + delays);
   /* Both global and host policy bypass pacing, including recursive unlocks. */
   dsp.sampleRead = 0; consume = false;
   g_audio_fast_forward = true;

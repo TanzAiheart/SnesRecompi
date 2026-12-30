@@ -257,6 +257,18 @@ bool snes_host_vsync_near_rate(double refresh_hz, double simulation_hz) {
          fabs(refresh_hz - simulation_hz) <= SNES_HOST_VSYNC_NEAR_HZ;
 }
 
+bool snes_host_vsync_fast_display(double refresh_hz, double simulation_hz) {
+  return isfinite(refresh_hz) && isfinite(simulation_hz) && simulation_hz > 0 &&
+         refresh_hz > simulation_hz + SNES_HOST_VSYNC_NEAR_HZ;
+}
+
+bool snes_host_vsync_keep_schedule(const SnesHostClock *c, double now,
+                                   double elapsed_periods) {
+  if (!(c->simulation_hz > 0)) return false;
+  if (!(elapsed_periods >= 1)) elapsed_periods = 1;
+  return now - c->next_simulation < (elapsed_periods + 1) / c->simulation_hz;
+}
+
 void snes_host_vsync_fallback_reset(SnesHostVsyncFallback *f) {
   *f = (SnesHostVsyncFallback){0};
 }
@@ -289,6 +301,52 @@ bool snes_host_vsync_fallback_note(SnesHostVsyncFallback *f, double now,
 }
 
 /* ---- Vsync-aligned presentation: the timer when it costs game speed ------ */
+
+void snes_host_audio_device_reset(SnesHostAudioDevice *d, double nominal) {
+  *d = (SnesHostAudioDevice){ .nominal = nominal, .speed = 1.0, .hold = true };
+}
+
+bool snes_host_audio_device_note(SnesHostAudioDevice *d, double now, int frames) {
+  if (!(d->nominal > 0) || frames <= 0) return false;
+  const double gap = now - d->last_at;
+  if (d->last_at <= 0 || gap < 0 || gap > fmax(0.25, 4.0 * frames / d->nominal)) {
+    d->window_at = d->last_at = now;
+    d->frames = d->sum = 0;
+    d->run = 0;
+    d->hold = true;
+    return false;
+  }
+  d->last_at = now;
+  d->frames += frames;
+  const double elapsed = now - d->window_at;
+  if (elapsed < SNES_HOST_AUDIO_DEVICE_WINDOW) return false;
+  const double before = fmin(d->measured, 1.0);
+  d->measured = d->frames / (elapsed * d->nominal);
+  d->window_at = now;
+  d->frames = 0;
+  const double real = fmin(d->measured, 1.0);
+  const double left = real / d->speed;   /* speed the queue still sees */
+  d->hold = left >= SNES_HOST_AUDIO_DEVICE_MIN_SPEED;
+  const int side = left < 1.0 - SNES_HOST_AUDIO_DEVICE_SLACK ? -1
+                 : left > 1.0 + SNES_HOST_AUDIO_DEVICE_SLACK ? 1 : 0;
+  /* Windows agree within 2% and a block at either end; the one in which the
+   * device changed speed does not count. */
+  const double apart = SNES_HOST_AUDIO_DEVICE_AGREE + 2.0 * frames / (elapsed * d->nominal);
+  if (!side || side * d->run < 0 || fabs(real - before) > apart) { d->run = 0; d->sum = 0; }
+  if (!side) return false;
+  d->run += side;
+  d->sum += real;
+  if (d->run * side < SNES_HOST_AUDIO_DEVICE_WINDOWS) return false;
+  double speed = d->sum / SNES_HOST_AUDIO_DEVICE_WINDOWS;
+  d->run = 0;
+  d->sum = 0;
+  if (speed > 1.0 - SNES_HOST_AUDIO_DEVICE_SLACK) speed = 1.0;
+  if (speed < SNES_HOST_AUDIO_DEVICE_SLOWEST) speed = SNES_HOST_AUDIO_DEVICE_SLOWEST;
+  if (speed == d->speed) return false;
+  d->speed = speed;
+  d->hold = real / speed >= SNES_HOST_AUDIO_DEVICE_MIN_SPEED;
+  return true;
+}
 
 void snes_host_aligned_fallback_reset(SnesHostAlignedFallback *f) {
   *f = (SnesHostAlignedFallback){0};

@@ -124,6 +124,11 @@ static const uint32_t *CenterDraw(const Ppu *ppu, int line, bool wide,
     }
   if (!wide) {
     PpuSetExtraSpace(c, 0);
+    /* Past 512 columns nine bits of X are not enough: a sprite far out in a
+     * side would come round into the reference's picture. Narrower frames keep
+     * the console's own reading, so a wrong full X still shows. */
+    if (ppu->extraLeftCur + ppu->extraRightCur > kPpuXPixels)
+      c->wsOamFullXOn = ppu->wsOamFullXOn;
     c->wsHudSplitHeight = c->wsHudOamHeight = 0;
     c->wsHudOamSlots = c->wsHudOamSlots2 = 0;
     c->wsBg3WidenY = c->wsLayerWidenMask = 0;

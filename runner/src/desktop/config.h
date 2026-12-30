@@ -96,16 +96,16 @@ enum {
 };
 
 /* [Graphics] FramePacing: how game frames meet the display.
- *   auto  the host's own timer at the game's rate; driver vsync only when the
- *         display runs at about the game's rate (the behaviour every port
- *         had before this setting existed). Also what a variable-refresh
- *         (G-Sync / FreeSync) display wants: each frame is presented as
- *         soon as it is due and the display follows.
+ *   auto  the host's own timer at the game's rate; driver vsync paces the
+ *         game when the display runs at about the game's rate, and only
+ *         prevents tearing on a faster one.
  *   lock  on a display at about 60, 120, 180 or 240 Hz (within 0.4% of a
  *         whole multiple of the game's rate), hold every game frame for
  *         exactly that many refreshes and run the game at refresh/N, with
  *         the audio rate following. Elsewhere it behaves as auto.
- *   vrr   auto, plus a sharper timer: the last millisecond of each wait is
+ *   vrr   for a variable-refresh (G-Sync / FreeSync) display: auto without
+ *         vsync on a fast display, so each frame is presented as soon as it
+ *         is due and the display follows, plus a sharper timer: the last millisecond of each wait is
  *         spun so presents land within a fraction of a millisecond of the
  *         deadline, which a variable-refresh display shows directly. */
 enum {

@@ -353,7 +353,18 @@ register `WsGuardProvide` in its place:
   reaches it. On a map 512 pixels wide or more, a margin cell that held the
   map's own tile and then changes in place was drawn over; a streamer writing
   the next column there is told apart, because that tile is the map's own one
-  map width away. Off by default: proved by the unit test, not yet in a game.
+  map width away. Off by default, and measure before turning it on: on Breath of
+  Fire (165 saves, a 545-frame walk each) it was better than the plain guard in
+  none and worse in 4. It keeps a tile from another animation step, or one the
+  game replaces before it comes on screen.
+- **Name the lines that show the world** when a status bar covers some
+  (`WsGuardConfig.first_line`, `end_line`). A game may keep other tiles in the map
+  behind the bar; without the range they are learnt as part of the room. On Final
+  Fantasy Mystic Quest that made 30,174 of 37.6 million side tiles wrong at places
+  already seen, against 0 with lines 8-175 only.
+- The memory also answers for cells the port's own source covers on purpose (an
+  edge fill, a neighbouring room left out). Where a port does that, check the
+  result in the game: two rooms there looked patchy.
 
 Measured on Breath of Fire at 16:9: 69 saves, a 510-frame walk each, 6.0 million
 side tiles compared with what the game itself drew in the same place. With the
@@ -596,8 +607,9 @@ opened windows) apart from the wrong ones. Over many save states:
 
 It exits 1 when a layer is wrong. `--allow BG3` accepts a wanted difference. It
 checks the PPU's own lines: not what a port paints over the finished frame, and not
-lines drawn apart from it (smooth motion, a zoomed-out view). A frame takes about
-three times as long to draw while it is on.
+lines drawn apart from it (smooth motion, a zoomed-out view). In a frame wider than
+512 columns it trusts the full sprite X a port gives (`PpuWsSetOamFullX`), so a wrong
+one goes unseen there. A frame takes about three times as long to draw while it is on.
 
 **The top row.** `snes_beam_frame_driver_draw_ppu_frame_observed` calls the port after
 each line is drawn. A port that decides to widen on line 1 has to draw that line once
