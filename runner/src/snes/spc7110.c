@@ -461,7 +461,8 @@ uint8_t spc7110_cpu_read(Spc7110 *s, uint8_t bank, uint16_t adr, uint8_t open_bu
     }
     return spc7110_read(s, adr, open_bus);
   }
-  if (bank >= 0x50 && bank < 0x80) return open_bus;
+  /* $40-$4F holds the expansion ROM, on the boards that have one. */
+  if (bank >= 0x40 && bank < 0x80 && !(bank < 0x50 && s->expansion_size)) return open_bus;
   const uint32_t off = spc7110_rom_offset(s, bank, adr);
   return off == UINT32_MAX ? 0 : s->rom[off]; /* page hidden by $4834 */
 }

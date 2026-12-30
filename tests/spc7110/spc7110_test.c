@@ -11,17 +11,6 @@
 
 uint32_t g_interp816_cur_pc;
 void cpu_trace_offrails(const char *what, uint32_t adr) { (void)what; (void)adr; }
-uint32_t snes_saveload_get_version(void) { return 20; }
-void superfx_saveload(SuperFx *p, struct SaveLoadInfo *s) { (void)p; (void)s; }
-void cx4_saveload(Cx4 *p, struct SaveLoadInfo *s) { (void)p; (void)s; }
-void dsp1_saveload(Dsp1 *p, struct SaveLoadInfo *s) { (void)p; (void)s; }
-void sdd1_saveload(Sdd1 *p, struct SaveLoadInfo *s) { (void)p; (void)s; }
-void sa1_saveload(Sa1 *p, struct SaveLoadInfo *s) { (void)p; (void)s; }
-void sa1_reset(Sa1 *p) { (void)p; }
-void cx4_reset(Cx4 *p) { (void)p; }
-void dsp1_reset(Dsp1 *p) { (void)p; }
-void sdd1_reset(Sdd1 *p) { (void)p; }
-void superfx_reset(SuperFx *p) { (void)p; }
 
 static int failures;
 static void check(const char *what, uint32_t got, uint32_t want) {
